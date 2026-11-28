@@ -130,15 +130,20 @@ class PortalPayment
         }
         foreach ($invoices as $invoice) {
             $invoice->refresh();
-            $requested = collect($hash->invoices())->first(fn ($item) => $item->invoice_id === $invoice->hashed_id);
-            if (($hash->data->pagarme_invalidated ?? false) || ! $invoice->isPayable() || $requested->amount <= 0
-                || round($requested->amount * 100) > round($invoice->balance * 100)) {
-                throw new \InvalidArgumentException('O saldo da fatura mudou. Abra a fatura novamente.');
-            }
-            if (PaymentHash::whereHas('fee_invoice', fn ($q) => $q->where('company_id', $invoice->company_id))
+            $payments = $invoice->payments()->where('payments.is_deleted', false)->whereNull('paymentables.deleted_at');
+            if ((clone $payments)->where('status_id', Payment::STATUS_PENDING)->exists()
+                || PaymentHash::whereHas('fee_invoice', fn ($q) => $q->where('company_id', $invoice->company_id))
                 ->whereIn('data->pagarme_attempt->state', ['in_progress', 'uncertain'])
-                ->whereJsonContains('data->pagarme_attempt->invoice_ids', $invoice->id)->exists()) {
+                ->where(fn ($q) => $q->where('fee_invoice_id', $invoice->id)
+                    ->orWhereJsonContains('data->pagarme_attempt->invoice_ids', $invoice->id))->exists()) {
                 throw new \InvalidArgumentException(self::UNCERTAIN);
+            }
+            $requested = collect($hash->invoices())->first(fn ($item) => $item->invoice_id === $invoice->hashed_id);
+            // shortcut: second-precision hashes may reject a fresh same-second checkout; retain microseconds to distinguish it.
+            if (($hash->data->pagarme_invalidated ?? false) || ! $invoice->isPayable() || $requested->amount <= 0
+                || round($requested->amount * 100) > round($invoice->balance * 100)
+                || (clone $payments)->where('payments.created_at', '>', $hash->created_at)->exists()) {
+                throw new \InvalidArgumentException('O saldo da fatura mudou. Abra a fatura novamente.');
             }
         }
         $customerId = $saved?->gateway_customer_reference;

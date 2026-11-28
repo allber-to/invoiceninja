@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-export async function automaticTests({ api, compose, stubControl, brazil, brl, pt }) {
+export async function automaticTests({ api, compose, stubControl, brazil, brl, pt, checkout, paymentFields, postPayment, cvv }) {
   const php = async input => {
     const child = execFile('docker', [...compose.slice(1), 'exec', '-T', 'app', 'php', 'tests/Pagarme/automatic.php'], { encoding: 'utf8' });
     child.stdin.end(JSON.stringify(input));
@@ -33,6 +33,11 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
   const create = async (amount = 123.45, extra = {}) => (await api('invoices?mark_sent=true', 'POST', {
     client_id: client.id, line_items: [{ product_key: 'Story 008', cost: amount, quantity: 1 }], ...extra,
   })).data;
+  const portal = async (invoice, amount) => {
+    await checkout({ ...invoice, balance: amount }, client);
+    const token = (await api(`clients/${client.id}`)).data.gateway_tokens.find(token => token.is_default);
+    return { ...await paymentFields(), token: token.id, password: cvv };
+  };
   const events = async () => (await stubControl('/__state')).events;
   const orders = async () => (await events()).filter(event => event.method === 'POST' && event.path.endsWith('/orders'));
   const paid = result => {
@@ -66,22 +71,41 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
   await stubControl('/__order?delay=8000');
   const results = await Promise.all([job(race), job(race)]);
   const errors = results.flatMap(result => result.failures);
-  assert.deepEqual(errors, ['cobrança da fatura já em andamento']);
+  assert.deepEqual(errors, []);
   assert.equal((await orders()).length, before + 1);
   const raced = await state(race); paid(raced);
-  assert.equal(raced.attempts.length, 2);
-  assert(raced.logs.some(log => log.state === 'blocked' && log.attempt_consumed && log.auto_bill_tries === 2));
-  console.log('PASS 008 C3: dois processos Docker simultâneos executam AutoBill real; uma chamada, um Payment; perdedor emite exceção e log com tentativa consumida');
+  assert.equal(raced.attempts.length, 1);
+  assert.equal(results.flatMap(result => result.skipped).length, 1);
+  assert(results.every(result => result.tries <= 1));
+  console.log('PASS 008 C3: dois processos Docker simultâneos executam AutoBill real; uma chamada, um Payment; perdedor registra log sem hash nem tentativa consumida');
+
+  const busyInvoice = await create(); before = (await events()).length;
+  const busy = await php({ action: 'busy', invoice: busyInvoice.id });
+  assert.equal(busy.tries, 0); assert.equal(busy.attempts.length, 0); assert.equal(busy.skipped.length, 1);
+  assert.deepEqual(busy.failures, []); assert.deepEqual(busy.mails, []); assert.equal(busy.deliveries, 0);
+  assert.equal((await events()).length, before);
+  console.log('PASS 008 rodada 3 job perdedor: trava ocupada encerra sem autoBill, PaymentHash, aviso ou API; auto_bill_tries permanece zero e há log');
+
+  const halfInvoice = await create(100, { partial: 50 }); before = (await orders()).length;
+  await stubControl('/__order?delay=1500');
+  const halfResults = await Promise.all([job(halfInvoice), job(halfInvoice)]);
+  const half = await state(halfInvoice);
+  assert.equal(half.payments.length, 1); assert.equal(Number(half.payments[0].amount), 50);
+  assert.equal(Number(half.balance), 50); assert.equal(Number(half.partial), 0); assert.equal(half.tries, 0);
+  assert.equal(half.attempts.length, 1); assert.equal(halfResults.flatMap(result => result.skipped).length, 1);
+  assert.equal((await orders()).length, before + 1);
+  console.log('PASS 008 rodada 3 50/100: dois jobs concorrentes, uma cobrança de R$ 50, saldo R$ 50 e apenas um hash');
 
   const refusedRace = await create(); before = (await orders()).length;
   await stubControl('/__order?status=failed&delay=1500');
   const refusedResults = await Promise.all([job(refusedRace), job(refusedRace)]);
   const refusedErrors = refusedResults.flatMap(result => result.failures);
   assert.equal((await orders()).length, before + 1);
-  assert.equal(refusedErrors.length, 2);
-  assert(refusedErrors.includes('cobrança da fatura já em andamento'));
+  assert.equal(refusedErrors.length, 1);
+  assert.equal(refusedResults.flatMap(result => result.skipped).length, 1);
   assert(refusedErrors.some(error => error.includes('limite insuficiente')));
   assert.equal((await state(refusedRace)).payments.length, 0);
+  assert.equal((await state(refusedRace)).tries, 1);
   console.log('PASS 008 C3 recusa concorrente: trava sem espera impede que o perdedor tente novamente após a recusa rápida do vencedor');
 
   for (const winner of [0, 1]) {
@@ -103,19 +127,115 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
   }
   console.log('PASS 008 R2 parcial desatualizada: dois jobs preparam R$ 30 em fatura de R$ 100; ambas as ordens de execução cobram só uma parcial; intenção nova pode cobrar R$ 70');
 
-  const lateInvoice = await create(100, { partial: 30 }); before = (await events()).length;
-  const late = await php({ action: 'late-hash', invoice: lateInvoice.id });
-  assert.deepEqual(late.failures, ['fatura já paga ou saldo alterado']);
-  assert.equal(late.payments.length, 1); assert.equal(Number(late.payments[0].amount), 30);
-  assert.equal(Number(late.balance), 70); assert.equal(Number(late.partial), 0);
-  assert.equal(late.attempts.length, 2); assert.equal(late.attempts[1].invalidated, false);
-  assert.equal(Number(late.attempts[1].amount), 30);
-  assert.deepEqual((await events()).slice(before).map(event => [event.method, event.amount]), [['POST', 3000]]);
-  console.log('PASS 008 rodada 2 hash tardio: job suspenso antes do INSERT; outro job paga R$ 30; hash tardio não invalidado é bloqueado por saldo alterado, sem chamada ao stub');
-  const lateBalance = await job(lateInvoice);
-  assert.equal(lateBalance.payments.length, 2); assert.equal(Number(lateBalance.balance), 0);
-  assert.deepEqual((await orders()).slice(-2).map(order => order.amount), [3000, 7000]);
-  console.log('PASS 008 rodada 2 cobrança legítima: parcial única de R$ 30 e intenção nova de R$ 70 passam; integral e recorrente preservadas em C1/C2');
+  for (const partial of [30, 50]) {
+    const lateInvoice = await create(100, { partial }); before = (await events()).length;
+    const late = await php({ action: 'late-hash', invoice: lateInvoice.id });
+    assert.deepEqual(late.failures, []); assert.equal(late.skipped.length, 1);
+    assert.equal(late.payments.length, 1); assert.equal(Number(late.payments[0].amount), partial);
+    assert.equal(Number(late.balance), 100 - partial); assert.equal(Number(late.partial), 0);
+    assert.equal(late.attempts.length, 1); assert.equal(late.tries, 0);
+    assert.equal(Number(late.attempts[0].amount), partial);
+    assert.deepEqual((await events()).slice(before).map(event => [event.method, event.amount]), [['POST', partial * 100]]);
+    console.log(`PASS 008 rodada 3 hash tardio ${partial}/100: job suspenso antes do INSERT mantém a trava; concorrente não calcula nem incrementa; retomada cobra uma vez`);
+    const lateBalance = await job(lateInvoice);
+    assert.equal(lateBalance.payments.length, 2); assert.equal(Number(lateBalance.balance), 0);
+    assert.deepEqual((await orders()).slice(-2).map(order => order.amount), [partial * 100, (100 - partial) * 100]);
+  }
+  console.log('PASS 008 rodada 3 cobrança legítima: após o job terminar, nova intenção calcula o saldo de R$ 70 ou R$ 50; integral e recorrente preservadas em C1/C2');
+
+  for (const winner of ['automático', 'portal']) {
+    const invoice = await create(100, { partial: 50 });
+    const fields = await portal(invoice, 50); before = (await orders()).length;
+    await stubControl('/__order?delay=2000');
+    const running = winner === 'automático' ? job(invoice) : postPayment(fields);
+    const deadline = Date.now() + 10000;
+    while ((await orders()).length === before) {
+      assert(Date.now() < deadline, 'Winner did not reach the local stub');
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    if (winner === 'automático') {
+      assert((await postPayment(fields)).includes('O saldo da fatura mudou'));
+    } else {
+      const loser = await job(invoice);
+      assert.equal(loser.skipped.length, 1); assert.equal(loser.tries, 0);
+    }
+    await running;
+    const result = await state(invoice);
+    assert.equal(result.payments.length, 1); assert.equal(Number(result.payments[0].amount), 50);
+    assert.equal(Number(result.balance), 50); assert.equal((await orders()).length, before + 1);
+    console.log(`PASS 008 rodada 3 exclusão job × portal (${winner} primeiro): mesma trava, uma cobrança de R$ 50 e saldo R$ 50, sem deadlock`);
+  }
+
+  for (const isolateTimestamp of [false, true]) {
+    const invoice = await create(100, { partial: 30 });
+    const fields = await portal(invoice, 30);
+    await job(invoice);
+    if (isolateTimestamp) await php({ action: 'stale-checkout', invoice: invoice.id, hash: fields.payment_hash });
+    before = (await events()).length;
+    assert((await postPayment(fields)).includes('O saldo da fatura mudou'));
+    assert.equal((await events()).length, before);
+    const result = await state(invoice);
+    assert.equal(result.payments.length, 1); assert.equal(Number(result.balance), 70);
+    console.log(`PASS 008 rodada 3 automático → portal: checkout aberto antes da parcial bloqueado por ${isolateTimestamp ? 'data anterior ao último pagamento, sem marca de invalidação' : 'invalidação'}; zero chamadas`);
+  }
+
+  for (const status of ['processing', 'pending']) {
+    const invoice = await create(100, { partial: 30 });
+    await stubControl('/__order?status=' + status); await job(invoice);
+    const fields = await portal(invoice, 70); before = (await events()).length;
+    assert((await postPayment(fields)).includes('aguarda confirmação'));
+    assert.equal((await events()).length, before);
+    assert.equal((await state(invoice)).payments.length, 1);
+  }
+  console.log('PASS 008 rodada 3 automático → portal: parcial processing/pending já recorded bloqueia novo checkout do saldo, sem API');
+
+  for (const marker of ['payment', 'pivot']) {
+    const invoice = await create(100, { partial: 30 });
+    await stubControl('/__order?status=pending'); await job(invoice);
+    const fields = await portal(invoice, 70);
+    await php({ action: 'stale-checkout', invoice: invoice.id, hash: fields.payment_hash });
+    await php({ action: 'delete-marker', invoice: invoice.id, marker });
+    before = (await events()).length;
+    await postPayment(fields);
+    assert.deepEqual((await events()).slice(before).map(event => event.method), ['POST']);
+    assert.equal(Number((await state(invoice)).balance), 0);
+  }
+  console.log('PASS 008 rodada 3 portal: pagamento/vínculo excluído não bloqueia por PENDING nem por data; uma cobrança legítima do saldo');
+
+  const freshPortal = await create(100, { partial: 30 }); await job(freshPortal);
+  const freshFields = await portal(freshPortal, 70);
+  await php({ action: 'same-second-checkout', invoice: freshPortal.id, hash: freshFields.payment_hash });
+  before = (await events()).length;
+  assert((await postPayment(freshFields)).includes('O saldo da fatura mudou'));
+  assert.equal((await events()).length, before);
+  await php({ action: 'fresh-checkout', invoice: freshPortal.id, hash: freshFields.payment_hash });
+  await postPayment(freshFields);
+  assert.deepEqual((await events()).slice(before).map(event => [event.method, event.amount]), [['POST', 7000]]);
+  assert.equal(Number((await state(freshPortal)).balance), 0);
+  console.log('PASS 008 rodada 3 precisão temporal: data do hash anterior ao Payment, inclusive no mesmo segundo, bloqueia sem API; intenção posterior pode cobrar R$ 70');
+
+  const portalPending = await create(100, { partial: 30 });
+  const pendingFields = await portal(portalPending, 30);
+  await stubControl('/__order?status=pending'); await postPayment(pendingFields);
+  before = (await events()).length;
+  const blockedJob = await job(portalPending);
+  assert.deepEqual(blockedJob.failures, ['cobrança da fatura já em andamento']);
+  assert.equal(blockedJob.payments.length, 1); assert.equal(Number(blockedJob.balance), 70);
+  assert.equal((await events()).length, before);
+  console.log('PASS 008 rodada 3 portal → automático: parcial PENDING do portal bloqueia o job, sem chamada ao stub');
+
+  for (const source of ['automático', 'portal']) {
+    const invoice = await create(100);
+    const fields = await portal(invoice, 100);
+    await stubControl('/__order?status=unavailable');
+    if (source === 'automático') await job(invoice);
+    else assert((await postPayment(fields)).includes('aguarda confirmação'));
+    const newFields = await portal(invoice, 100); before = (await events()).length;
+    assert((await postPayment(newFields)).includes('aguarda confirmação'));
+    assert.equal((await events()).length, before);
+    assert.equal((await state(invoice)).payments.length, 0);
+    console.log(`PASS 008 rodada 3 tentativa incerta (${source}): novo checkout bloqueado sem Payment nem chamada à API`);
+  }
 
   for (const mode of ['disconnect=1', 'timeout=true']) {
     const invoice = await create(); before = (await orders()).length;

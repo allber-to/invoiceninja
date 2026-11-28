@@ -37,6 +37,12 @@ $invoice = isset($input['invoice']) ? Invoice::findOrFail($ids->decodePrimaryKey
 $failures = [];
 $mails = [];
 $deliveries = 0;
+$skipped = [];
+Event::listen(Illuminate\Log\Events\MessageLogged::class, function ($event) use (&$skipped) {
+    if (str_starts_with($event->message, 'Auto bill skipped:')) {
+        $skipped[] = $event->message;
+    }
+});
 Event::listen(Illuminate\Mail\Events\MessageSent::class, function () use (&$deliveries) { $deliveries++; });
 Event::listen(App\Events\Invoice\InvoiceAutoBillFailed::class, function ($event) use (&$failures) {
     $failures[] = $event->notes;
@@ -122,13 +128,47 @@ switch ($input['action']) {
         });
         $late = new Fiber(fn () => AutoBill::dispatchSync($invoice->id, $invoice->company->db));
         $intent = $late->start();
-        ensure008($late->isSuspended() && ! $intent->exists && (float) $intent->invoices()[0]->amount === 30.0);
+        $partial = (float) $invoice->partial;
+        ensure008($late->isSuspended() && ! $intent->exists && (float) $intent->invoices()[0]->amount === $partial);
         ensure008(! PaymentHash::where('fee_invoice_id', $invoice->id)->exists());
+        ensure008($invoice->fresh()->auto_bill_tries === 1);
         AutoBill::dispatchSync($invoice->id, $invoice->company->db);
-        ensure008((float) $invoice->fresh()->partial === 0.0 && (float) $invoice->fresh()->balance === 70.0);
-        ensure008(PaymentHash::where('fee_invoice_id', $invoice->id)->count() === 1);
+        ensure008($invoice->fresh()->auto_bill_tries === 1 && count($skipped) === 1);
+        ensure008((float) $invoice->fresh()->partial === $partial && (float) $invoice->fresh()->balance === 100.0);
+        ensure008(! PaymentHash::where('fee_invoice_id', $invoice->id)->exists() && ! $invoice->payments()->exists());
         $late->resume();
         ensure008($late->isTerminated() && $intent->exists && ! ($intent->fresh()->data->pagarme_invalidated ?? false));
+        break;
+    case 'busy':
+        $lock = Illuminate\Support\Facades\Cache::store('redis')->lock("pagarme:invoice:{$invoice->company_id}:{$invoice->id}", 120);
+        ensure008($lock->get());
+        try {
+            AutoBill::dispatchSync($invoice->id, $invoice->company->db, true);
+            ensure008($invoice->fresh()->auto_bill_tries === 0 && count($skipped) === 1);
+            ensure008(! PaymentHash::where('fee_invoice_id', $invoice->id)->exists());
+        } finally {
+            $lock->release();
+        }
+        break;
+    case 'stale-checkout':
+        // Isolate the timestamp guard from invalidation, as with an intent INSERTed after the payment.
+        $hash = PaymentHash::where('fee_invoice_id', $invoice->id)->where('hash', $input['hash'])->sole();
+        $hash->created_at = now()->subMinute();
+        $hash->withData('pagarme_invalidated', false);
+        ensure008($invoice->payments()->where('payments.created_at', '>', $hash->created_at)->exists());
+        break;
+    case 'same-second-checkout':
+    case 'fresh-checkout':
+        $hash = PaymentHash::where('fee_invoice_id', $invoice->id)->where('hash', $input['hash'])->sole();
+        $payment = $invoice->payments()->latest('payments.created_at')->firstOrFail();
+        $hash->created_at = Illuminate\Support\Carbon::parse($payment->getRawOriginal('created_at'))->startOfSecond();
+        $payment->created_at = $hash->created_at->copy()->addMicrosecond();
+        $payment->saveQuietly();
+        if ($input['action'] === 'fresh-checkout') {
+            $hash->created_at = $hash->created_at->copy()->addSecond();
+        }
+        $hash->save();
+        ensure008(! ($hash->data->pagarme_invalidated ?? false));
         break;
     case 'delete-marker':
         // shortcut: admin deletion runs in CLI until the image's Carbon HTTP failure is fixed.
@@ -169,7 +209,7 @@ switch ($input['action']) {
     default:
         throw new RuntimeException('Unknown command');
 }
-$result = ['failures' => $failures, 'mails' => $mails, 'deliveries' => $deliveries];
+$result = ['failures' => $failures, 'mails' => $mails, 'deliveries' => $deliveries, 'skipped' => $skipped];
 if ($invoice) {
     $invoice->refresh();
     $result += ['id' => $invoice->hashed_id, 'status' => $invoice->status_id, 'balance' => $invoice->balance, 'partial' => $invoice->partial,

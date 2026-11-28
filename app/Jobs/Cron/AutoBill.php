@@ -16,13 +16,16 @@ use App\Jobs\Entity\EmailEntity;
 use App\Libraries\MultiDB;
 use App\Models\Invoice;
 use App\Models\Webhook;
+use App\PaymentDrivers\Pagarme\InvoiceLock;
 use App\Utils\Ninja;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\App;
+use Illuminate\Support\Facades\Log;
 
 class AutoBill implements ShouldQueue
 {
@@ -63,8 +66,11 @@ class AutoBill implements ShouldQueue
                 App::setLocale($invoice->client->locale());
                 $t = app('translator');
                 $t->replace(Ninja::transformTranslations($invoice->client->getMergedSettings()));
-                $invoice->service()->autoBill();
+                // Lock before calculating the amount; tokenBilling reuses this owner without releasing it.
+                InvoiceLock::run($invoice->company_id, $invoice->id, fn () => $invoice->refresh()->service()->autoBill(), waitSeconds: 0);
 
+        } catch (LockTimeoutException $e) {
+            Log::info("Auto bill skipped: invoice lock busy for company {$invoice->company_id}, invoice {$this->invoice_id}; no attempt consumed.");
         } catch (\Exception $e) {
             nlog("Failed to capture payment for {$this->invoice_id} ->" . $e->getMessage());
 

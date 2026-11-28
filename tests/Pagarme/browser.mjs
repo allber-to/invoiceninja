@@ -621,7 +621,7 @@ try {
   assert.equal((await payments(uncertainInvoice)).length, 0);
   console.log('PASS 007 D3: HTTP 503 persiste tentativa incerta; novo PaymentHash da mesma fatura não chama o stub');
 
-  await automaticTests({ api, compose, stubControl, brazil, brl, pt });
+  await automaticTests({ api, compose, stubControl, brazil, brl, pt, checkout, paymentFields, postPayment, cvv });
 
   assert((await Promise.all(pendingResponses)).every(Boolean), 'Portal responses unavailable or contain sensitive values');
   assert.deepEqual(errors, []);

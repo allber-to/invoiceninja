@@ -112,6 +112,38 @@ if ($mode === 'checks') {
     verify(InvoiceLock::run(1, 6, fn () => 42) === 42, 'Lock not released after failure');
     verify(InvoiceLock::run(1, 6, fn () => InvoiceLock::run(2, 6, fn () => true)), 'Company scoping');
     echo "PASS trava Redis por fatura: exclusão, liberação após erro e isolamento de empresa\n";
+
+    InvoiceLock::run(1, 6, function () {
+        verify(InvoiceLock::run(1, 6, fn () => 42, 0) === 42, 'Owner cannot reenter');
+        verify(! Cache::store('redis')->lock('pagarme:invoice:1:6', 120)->get(), 'Nested call released outer lock');
+    });
+    $fiber = new Fiber(fn () => InvoiceLock::run(1, 6, function () {
+        Fiber::suspend();
+        return InvoiceLock::run(1, 6, fn () => 42, 0);
+    }));
+    $fiber->start();
+    try {
+        InvoiceLock::run(1, 6, fn () => throw new RuntimeException('Other execution reentered'), 0);
+        throw new RuntimeException('Other execution acquired lock');
+    } catch (LockTimeoutException) {
+    }
+    $fiber->resume();
+    verify($fiber->getReturn() === 42, 'Fiber owner cannot reenter');
+    $replacement = Cache::store('redis')->lock('pagarme:invoice:1:6', 120);
+    try {
+        InvoiceLock::run(1, 6, function () use ($replacement) {
+            Cache::store('redis')->lock('pagarme:invoice:1:6')->forceRelease();
+            verify($replacement->get(), 'Replacement owner not acquired');
+            InvoiceLock::run(1, 6, fn () => throw new RuntimeException('Expired owner reentered'), 0);
+        });
+        throw new RuntimeException('Expired owner accepted');
+    } catch (LockTimeoutException) {
+        verify($replacement->isOwnedByCurrentProcess(), 'Outer release removed replacement owner');
+    } finally {
+        $replacement->release();
+    }
+    verify(InvoiceLock::run(1, 6, fn () => true, 0), 'Owner state leaked after exception');
+    echo "PASS 008 rodada 3 trava: reentrância pelo dono, isolamento entre Fibers, lease perdido bloqueado e liberação só pelo dono externo\n";
     exit;
 }
 

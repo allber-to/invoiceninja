@@ -1,6 +1,6 @@
 # Story 008 — cobrança automática e botão “Cobrar”
 
-Implementação na branch `luizstay/feat-pagarme`, sobre `3d663ec`, com regressão das stories 006 e 007. A regra central usa os fluxos nativos: recorrente → `SendRecurring` → fatura Enviada → `AutoBillCron`/`AutoBill` → `tokenBilling`; o botão chama `POST /api/v1/invoices/bulk` com `action=auto_bill`. Nenhum arquivo do core foi alterado nesta story.
+Implementação na branch `luizstay/feat-pagarme`, sobre `3d663ec`, com regressão das stories 006 e 007. A regra central usa os fluxos nativos: recorrente → `SendRecurring` → fatura Enviada → `AutoBillCron`/`AutoBill` → `tokenBilling`; o botão chama `POST /api/v1/invoices/bulk` com `action=auto_bill`. A rodada 3 acrescenta somente `app/Jobs/Cron/AutoBill.php` ao core e ao overlay, além de `Gateway.php` já incluído pela 006.
 
 ## Reprodução e evidência
 
@@ -8,9 +8,9 @@ Implementação na branch `luizstay/feat-pagarme`, sobre `3d663ec`, com regress�
 PLAYWRIGHT_MODULE=/Users/luizgustavoavila/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs python3 tests/Pagarme/run.py
 ```
 
-**Resultado final da rodada 2 de correção em 28/11/2026: exit 0, 86 linhas PASS**, incluindo regressão 006/007 e 38 grupos da 008. [Saída consolidada](evidence-008.txt). Sintaxe de 23 arquivos PHP validada, testes puros em PHP 8.3.36, fluxos reais na imagem com PHP 8.5.12, auditorias de banco/logs/sessões/respostas aprovadas, 14 tokenizações interceptadas e zero chamadas à API externa de pagamentos. Todos os containers, redes e volumes do projeto descartável foram removidos. `git diff --check` e `node --check` dos três scripts JavaScript também passaram.
+**Resultado final da rodada 3 de correção em 28/11/2026: exit 0, 100 linhas PASS**, incluindo regressão 006/007 e 52 grupos da 008. [Saída consolidada](evidence-008.txt). Sintaxe de 24 arquivos PHP validada, testes puros em PHP 8.3.36, fluxos reais na imagem com PHP 8.5.12, auditorias de banco/logs/sessões/respostas aprovadas, 14 tokenizações interceptadas e zero chamadas à API externa de pagamentos. Todos os containers, redes e volumes do projeto descartável foram removidos. `git diff --check` e `node --check` dos três scripts JavaScript também passaram.
 
-A suíte usa a imagem oficial fixada pelo runner, MySQL, Redis, nginx, stub HTTP Node e Chrome. Não executa a suíte upstream. `automatic.mjs` chama processos PHP no container, verifica o estado no banco e as chamadas recebidas pelo stub. Dois processos Docker simultâneos executam o job `AutoBill` real; o stub demora 8 segundos para garantir sobreposição. O driver automático usa a trava sem espera; o portal preserva os 5 segundos existentes. Outra corrida responde com recusa em 1,5 segundo e também permite apenas um POST. O evento nativo `InvoiceAutoBillFailed` comprova a exceção que o job captura, e o log 9001 registra a tentativa consumida. Timeouts usam os 20 segundos reais do cliente HTTP.
+A suíte usa a imagem oficial fixada pelo runner, MySQL, Redis, nginx, stub HTTP Node e Chrome. Não executa a suíte upstream. `automatic.mjs` chama processos PHP no container, verifica o estado no banco e as chamadas recebidas pelo stub. Dois processos Docker simultâneos executam o job `AutoBill` real; o stub demora 8 segundos para garantir sobreposição. O job automático adquire a trava sem espera antes do cálculo; o driver reutiliza seu dono e o portal preserva os 5 segundos existentes. Outra corrida responde com recusa em 1,5 segundo e também permite apenas um POST. A saída por contenção registra `Log::info`, sem depender de expanded_logging, sem criar PaymentHash ou consumir tentativa. Falhas reais do driver continuam comprovadas pelo evento nativo `InvoiceAutoBillFailed` e pelo log 9001. Timeouts usam os 20 segundos reais do cliente HTTP.
 
 As fixtures da 008 têm dois tokens e um único cartão padrão, com IDs fictícios. `use_credits_payment` e `use_unapplied_payment` estão explicitamente em `off`. Os jobs de cobrança são reais, com fila `sync`; apenas `EmailEntity` é interceptado durante a emissão recorrente para não depender de geração de PDF. Recibos estão desativados nos clientes de teste. `PaymentFailedMailer` executa de verdade, com `MessageSent` verificado no transporte local configurado para log; isso não comprova entrega de e-mail externo.
 
@@ -44,13 +44,56 @@ A regressão do hash tardio foi executada antes da correção: falhou porque ret
 
 A exclusão inicialmente tentada por `POST /api/v1/payments/bulk` retornou HTTP 500 na imagem fixada: `ArgumentCountError` em `Carbon/Traits/Creator.php:587`, chamado por `PaymentApplicationDateResolver.php:37` durante `DeletePaymentV2::captureTaxEventSnapshots`. O mesmo serviço nativo funcionou em CLI. A regressão definitiva executa o repositório administrativo em CLI, sem simular sua exclusão nem alterar o core; não comprova a rota HTTP de exclusão. Essa falha do caminho contábil na imagem fica registrada fora do escopo da 008.
 
+## Rodada 3 — pareceres sobre `1082fe6` e decisão do coordenador
+
+A igualdade monetária do driver permanece como validação de valor, mas não identifica uma intenção antiga. A serialização começa agora no job `AutoBill`, antes de qualquer cálculo ou consumo de tentativa, na mesma chave Redis `pagarme:invoice:{company_id}:{invoice_id}` usada pelo portal e pelo driver. A fatura é atualizada dentro da trava. Se ocupada, o job termina imediatamente com log, sem executar `autoBill()` nem enviar aviso de falha.
+
+`InvoiceLock` mantém o dono somente durante o callback externo e verifica seu token no Redis antes da reentrância. A chamada interna do driver não readquire nem libera a trava. O contexto é separado por Fiber para que duas execuções intercaladas no mesmo processo não compartilhem a autorização. Perda do lease bloqueia a reentrância; liberação e limpeza do dono ocorrem também em exceções. A duração de 120 segundos e a espera de 5 segundos do portal permanecem iguais.
+
+| Correção | Evidência exigida pela suíte |
+|---|---|
+| 50/100 concorrente | Dois processos reais de `AutoBill` disputam a fatura de R$ 100 com parcial R$ 50: um POST de 5000 centavos, um hash, um Payment de R$ 50 e saldo R$ 50. O perdedor registra log. |
+| Suspensão antes do INSERT, 30/100 e 50/100 | O evento `PaymentHash::creating` suspende um job por Fiber após o cálculo e antes do INSERT. Ele continua dono da trava; o concorrente não cria hash nem altera o contador já igual a 1. A retomada produz uma única cobrança. Depois de concluída, uma nova execução pode calcular e cobrar legitimamente R$ 70 ou R$ 50. A antiga regressão de dois hashes persistidos e retomados nas duas ordens também permanece. |
+| Tentativas do perdedor | Trava adquirida externamente com `auto_bill_tries=0`; job com `send_email_on_failure=true` sai com contador 0, sem hash, Payment, evento de falha, aviso ou chamada ao stub. Log conferido pelo evento `MessageLogged`. Recusa concorrente consome somente uma tentativa. |
+| Reentrância e exclusão do portal | Teste do token de dono, retenção da trava após retorno interno, isolamento entre Fibers, lease perdido e limpeza após exceção. Corridas HTTP portal × job nas duas ordens deixam um único Payment de R$ 50; quando o portal vence, o job não consome tentativa. |
+| Portal com intenção antiga | Sob a trava, consulta pagamento não excluído criado depois do hash, além da invalidação já existente. Checkout aberto antes da cobrança automática parcial é rejeitado sem API. Fixture adicional remove somente a marca de invalidação e fixa a data anterior ao pagamento para isolar a nova guarda (estado equivalente ao hash inserido após a invalidação). A comparação de data é estrita, inclusive quando o Payment tem microssegundos no mesmo segundo do hash. Uma regressão fixa essas datas e comprova bloqueio sem API; uma intenção com data posterior pode cobrar R$ 70. PENDING/incerteza tem prioridade na mensagem. |
+| Portal com PENDING ou tentativa incerta | Novo checkout do saldo após parcial automática `processing`/`pending`, inclusive tentativa `recorded`, é bloqueado sem API. Parcial PENDING paga pelo portal também bloqueia o automático. Tentativa incerta automática ou do portal bloqueia qualquer novo checkout sem chamada remota. Consultas de tentativas abrangem `fee_invoice_id` e `invoice_ids`, com escopo de empresa. |
+| Exclusões preservadas | Portal ignora pagamento com `is_deleted=true` e vínculo com `deleted_at` preenchido, tanto na guarda de data quanto na de PENDING. As regressões anteriores da exclusão administrativa via CLI e dos dois filtros no automático permanecem. |
+| Overlay/build | `AutoBill.php` está montado pelo runner assim como `Gateway.php`, e participa de `php -l`. Todos os fluxos de job usam esse arquivo local na imagem fixada. |
+
+Limite temporal: `PaymentHash` grava segundos, mas `Payment` grava microssegundos. Por segurança, um checkout realmente novo no mesmo segundo de um pagamento pode ser recusado; reabrir a fatura após esse segundo cria uma intenção com data posterior. Eliminar essa ambiguidade exigiria preservar a precisão do hash, fora do único arquivo adicional de core autorizado.
+
+A serialização antecipada cobre cron, botão `invoices/bulk action=auto_bill` e emissão `SendRecurring`, que despacham `AutoBill`. Chamadores diretos de `service()->autoBill()` em `TriggeredActions` e `PaymentSchedule` permanecem fora desta alteração restrita a um arquivo de core; não recebem a trava antes do cálculo. Não usar esses caminhos como equivalentes à garantia desta rodada sem revisão adicional. Nenhuma mudança nas stories 009/010, migrações ou dependências.
+
+Diff exato de `AutoBill.php` em relação ao commit `1082fe6`:
+
+```diff
+diff --git a/app/Jobs/Cron/AutoBill.php b/app/Jobs/Cron/AutoBill.php
+index 1c495cd0b..22ddaa9d2 100644
+--- a/app/Jobs/Cron/AutoBill.php
++++ b/app/Jobs/Cron/AutoBill.php
+@@ -18,0 +19 @@ use App\Models\Webhook;
++use App\PaymentDrivers\Pagarme\InvoiceLock;
+@@ -20,0 +22 @@ use Illuminate\Bus\Queueable;
++use Illuminate\Contracts\Cache\LockTimeoutException;
+@@ -25,0 +28 @@ use Illuminate\Support\Facades\App;
++use Illuminate\Support\Facades\Log;
+@@ -66 +69,2 @@ class AutoBill implements ShouldQueue
+-                $invoice->service()->autoBill();
++                // Lock before calculating the amount; tokenBilling reuses this owner without releasing it.
++                InvoiceLock::run($invoice->company_id, $invoice->id, fn () => $invoice->refresh()->service()->autoBill(), waitSeconds: 0);
+@@ -67,0 +72,2 @@ class AutoBill implements ShouldQueue
++        } catch (LockTimeoutException $e) {
++            Log::info("Auto bill skipped: invoice lock busy for company {$invoice->company_id}, invoice {$this->invoice_id}; no attempt consumed.");
+```
+
 ## Critérios de aceite
 
 | Critério | Evidência exigida pela suíte |
 |---|---|
 | C1 — cron da recorrente | `SendRecurring` emite status 2/Enviada com auto-bill; antes do vencimento não há pedido. Ao colocar o vencimento no dia e disparar `AutoBillCron`, o stub recebe exatamente um pedido de 12345 centavos no `card_AutoDefault`, sem CVV. Payment COMPLETED, status 4/Paga, saldo zero. Segundo cron sem pedido. |
 | C2 — botão Cobrar | POST real à API administrativa `invoices/bulk`, `action=auto_bill`, sem CVV. Um pedido, Payment COMPLETED, fatura paga e log 9001. A interface React não foi automatizada. |
-| C3 — dois jobs | Dois processos PHP simultâneos executam `AutoBill`. Um POST e um Payment; o perdedor lança `cobrança da fatura já em andamento`, capturada pelo core. Log `blocked`, `attempt_consumed=true` e contador 2 antes de o vencedor zerá-lo. |
+| C3 — dois jobs | Dois processos PHP simultâneos executam `AutoBill`. Um POST, um Payment e um hash; o perdedor registra log e sai antes de `autoBill()`, sem consumir tentativa. Cobertura integral, parcial 50/100, recusa e suspensão antes do INSERT em 30/100 e 50/100. |
 | C4 — tentativa incerta | Duas desconexões mantêm a mesma chave, deixam `uncertain`, saldo intacto e nenhum Payment. Próximo cron só consulta por GET; resposta vazia mantém bloqueio. Quando a consulta encontra a captura anterior pelo código/cliente/metadata do hash, cria o Payment sem novo POST. A recuperação de resultado `pending` também é coberta, inclusive o cron posterior. Tentativa `in_progress` deixada por worker interrompido também bloqueia. |
 | C5 — recusa | Status `failed`, código 1016: motivo seguro de saldo/limite insuficiente, fatura Enviada e aberta, zero Payment, execução de `sendFailureMail`/`PaymentFailedMailer` e log 9001. Três recusas desligam o auto-bill pelo core. |
 | C6 — análise | Tanto `processing` quanto `pending` geram Payment PENDING; as tentativas zeram. Cron seguinte não cria pedido, inclusive para uma parcial que deixa saldo remanescente e já atingiu o vencimento. |

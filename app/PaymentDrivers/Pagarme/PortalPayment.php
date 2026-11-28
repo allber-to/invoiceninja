@@ -131,7 +131,7 @@ class PortalPayment
         foreach ($invoices as $invoice) {
             $invoice->refresh();
             $requested = collect($hash->invoices())->first(fn ($item) => $item->invoice_id === $invoice->hashed_id);
-            if (! $invoice->isPayable() || $requested->amount <= 0
+            if (($hash->data->pagarme_invalidated ?? false) || ! $invoice->isPayable() || $requested->amount <= 0
                 || round($requested->amount * 100) > round($invoice->balance * 100)) {
                 throw new \InvalidArgumentException('O saldo da fatura mudou. Abra a fatura novamente.');
             }
@@ -156,9 +156,11 @@ class PortalPayment
             $response = $api->createOrder($order);
         } catch (ApiException $exception) {
             if (in_array($exception->getCode(), [400, 401, 403, 404, 412, 422], true)) {
-                $message = 'Não foi possível processar o pagamento. Confira seu cadastro e cartão ou entre em contato com o suporte.';
+                $message = in_array($exception->getCode(), [401, 403], true)
+                    ? $exception->getMessage()
+                    : 'Não foi possível processar o pagamento. Confira seu cadastro e cartão ou entre em contato com o suporte.';
                 $hash->withData('pagarme_attempt', array_replace($attempt, ['state' => 'declined', 'message' => $message]));
-                throw new \InvalidArgumentException($message);
+                throw new \InvalidArgumentException($message, (int) $exception->getCode());
             }
             throw $exception;
         }

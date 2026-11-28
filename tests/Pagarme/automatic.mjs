@@ -30,8 +30,8 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
   const due = invoice => php({ action: 'due', invoice: invoice.id });
   const disable = invoice => php({ action: 'disable', invoice: invoice.id });
   const cron = invoice => php({ action: 'cron', invoice: invoice.id });
-  const create = async () => (await api('invoices?mark_sent=true', 'POST', {
-    client_id: client.id, line_items: [{ product_key: 'Story 008', cost: 123.45, quantity: 1 }],
+  const create = async (amount = 123.45, extra = {}) => (await api('invoices?mark_sent=true', 'POST', {
+    client_id: client.id, line_items: [{ product_key: 'Story 008', cost: amount, quantity: 1 }], ...extra,
   })).data;
   const events = async () => (await stubControl('/__state')).events;
   const orders = async () => (await events()).filter(event => event.method === 'POST' && event.path.endsWith('/orders'));
@@ -39,6 +39,7 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
     assert.equal(Number(result.status), 4, JSON.stringify(result)); assert.equal(Number(result.balance), 0);
     assert.equal(result.payments.length, 1); assert.equal(result.payments[0].status, 4);
     assert.equal(result.tries, 0);
+    assert(result.logs.filter(log => log.state === 'recorded').every(log => log.attempt_consumed === false));
   };
   let before = (await orders()).length;
   const recurring = await php({ action: 'recurring', client: client.id, on_send: false });
@@ -83,6 +84,25 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
   assert.equal((await state(refusedRace)).payments.length, 0);
   console.log('PASS 008 C3 recusa concorrente: trava sem espera impede que o perdedor tente novamente após a recusa rápida do vencedor');
 
+  for (const winner of [0, 1]) {
+    const invoice = await create(100, { partial: 30 }); before = (await orders()).length;
+    await php({ action: 'prepare', invoice: invoice.id });
+    const prepared = await php({ action: 'prepare', invoice: invoice.id });
+    assert.deepEqual(prepared.attempts.map(attempt => Number(attempt.amount)), [30, 30]);
+    const resume = hash => php({ action: 'resume', invoice: invoice.id, hash });
+    await resume(prepared.attempts[winner].hash);
+    const stale = await resume(prepared.attempts[1 - winner].hash);
+    assert.deepEqual(stale.failures, ['fatura já paga ou saldo alterado']);
+    assert.equal(stale.payments.length, 1); assert.equal(Number(stale.payments[0].amount), 30);
+    assert.equal(Number(stale.balance), 70); assert.equal(Number(stale.partial), 0);
+    assert.equal(stale.attempts[1 - winner].invalidated, true);
+    assert.equal((await orders()).length, before + 1);
+    const fresh = await job(invoice);
+    assert.equal(fresh.payments.length, 2); assert.equal(Number(fresh.balance), 0);
+    assert.equal((await orders()).length, before + 2);
+  }
+  console.log('PASS 008 R2 parcial desatualizada: dois jobs preparam R$ 30 em fatura de R$ 100; ambas as ordens de execução cobram só uma parcial; intenção nova pode cobrar R$ 70');
+
   for (const mode of ['disconnect=1', 'timeout=true']) {
     const invoice = await create(); before = (await orders()).length;
     await stubControl('/__order?' + mode);
@@ -112,6 +132,27 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
   paid(await cron(uncertain));
   assert.equal((await orders()).length, before);
   console.log('PASS 008 C4 resolução: GET por código/cliente + metadata do hash encontra captura anterior; registra Payment sem novo pedido');
+
+  for (const status of [302, 400, 401, 403, 404, 412, 422, 429, 500, 503]) {
+    const invoice = await create(); await due(invoice); before = (await orders()).length;
+    await stubControl(`/__order?disconnect=1&retry_status=${status}`);
+    result = await job(invoice);
+    assert.equal(result.attempts[0].attempt.state, 'uncertain'); assert.equal(result.payments.length, 0);
+    assert.equal(result.mails.length, 0); assert.equal(result.deliveries, 0);
+    const retries = (await orders()).slice(before);
+    assert.equal(retries.length, 2); assert.equal(retries[0].idempotencyKey, retries[1].idempotencyKey);
+    if ([401, 403].includes(status)) assert.deepEqual(result.failures, ['O serviço de pagamento está temporariamente indisponível. Entre em contato com o suporte.']);
+    const calls = (await events()).length;
+    paid(await cron(invoice));
+    assert.deepEqual((await events()).slice(calls).map(event => event.method), ['GET']);
+  }
+  console.log('PASS 008 R1 repetição: desconexão + HTTP 302/400/401/403/404/412/422/429/500/503 mantém uncertain sem Payment/aviso; próximo cron faz só GET e recupera captura');
+
+  const retryDecline = await create(); await stubControl('/__order?status=failed&disconnect=1');
+  result = await job(retryDecline);
+  assert.equal(result.attempts[0].attempt.state, 'declined'); assert.equal(result.payments.length, 0);
+  assert(result.mails.includes('PaymentFailedMailer'));
+  console.log('PASS 008 R1 recusa definitiva: após desconexão, charge failed em resposta 2xx permite declined e aviso');
 
   const recoveredPending = await create(); await due(recoveredPending);
   await stubControl('/__order?status=pending&disconnect=2');
@@ -163,6 +204,21 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
   }
   console.log('PASS 008 C6: processing e pending criam Payment PENDING; saldo zero e contador zerado; cron seguinte não cobra');
 
+  for (const status of ['processing', 'pending']) {
+    const invoice = await create(100, { partial: 30 });
+    await stubControl('/__order?status=' + status); result = await job(invoice);
+    assert.equal(result.payments.length, 1); assert.equal(result.payments[0].status, 1);
+    assert.equal(Number(result.payments[0].amount), 30); assert.equal(Number(result.balance), 70);
+    assert.equal(Number(result.partial), 0);
+    await due(invoice); before = (await events()).length;
+    result = await cron(invoice);
+    assert.deepEqual(result.failures, ['cobrança da fatura já em andamento']);
+    assert.equal(result.payments.length, 1); assert.equal(Number(result.balance), 70);
+    assert.equal((await events()).length, before);
+    await disable(invoice);
+  }
+  console.log('PASS 008 R3 parcial em análise: processing/pending de R$ 30 deixa R$ 70; vencimento atingido e cron bloqueado sem chamada à API');
+
   await updateClient({ address1: '' });
   const missing = await create(); result = await job(missing); paid(result);
   assert.equal((await orders()).at(-1).address, undefined);
@@ -193,9 +249,44 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
     await stubControl('/__order?status=' + status); result = await job(invoice);
     assert.equal(result.payments.length, 0); assert.equal((await orders()).length, before + 1);
     assert(result.logs.some(log => log.http_status === Number(status)));
-    assert(!result.failures.join('').includes('autenticar'));
+    assert.deepEqual(result.failures, ['O serviço de pagamento está temporariamente indisponível. Entre em contato com o suporte.']);
+    assert.equal(result.mails.length, 0); assert.equal(result.deliveries, 0);
+    result = await php({ action: 'resume', invoice: invoice.id, hash: result.attempts[0].hash });
+    assert.equal(result.mails.length, 0); assert.equal(result.deliveries, 0);
+    assert.equal((await orders()).length, before + 1);
   }
-  console.log('PASS 008 401/403: sem retentativa nem Payment; pagador recebe texto genérico e log preserva status HTTP');
+  console.log('PASS 008 R4 401/403: serviço indisponível, status só no log; zero Payment, retentativa ou aviso ao cliente, inclusive replay do hash');
+
+  const excessive = await create(); await due(excessive);
+  const rejectionCount = (await state(excessive)).amount_rejections;
+  await stubControl('/__order?amount=12346'); result = await job(excessive);
+  assert.equal(result.payments.length, 0); assert.equal(Number(result.balance), 123.45);
+  assert.equal(result.attempts[0].attempt.state, 'uncertain'); assert.equal(result.amount_rejections, rejectionCount + 1);
+  before = (await events()).length; result = await cron(excessive);
+  assert.deepEqual((await events()).slice(before).map(event => event.method), ['GET']);
+  assert.equal(result.payments.length, 0); assert.equal(result.attempts[0].attempt.state, 'uncertain');
+  await disable(excessive);
+  console.log('PASS 008 R5 captura excedente: um centavo acima de amount_with_fee mantém uncertain, log e saldo intacto; consulta também rejeita sem Payment');
+
+  for (const newAmount of [0, 80]) {
+    const invoice = await create(100);
+    const prepared = await php({ action: 'prepare', invoice: invoice.id });
+    if (newAmount === 0) await job(invoice);
+    else await api(`invoices/${invoice.id}`, 'PUT', { line_items: [{ product_key: 'Saldo alterado', cost: newAmount, quantity: 1 }] });
+    before = (await events()).length;
+    result = await php({ action: 'resume', invoice: invoice.id, hash: prepared.attempts[0].hash });
+    assert.deepEqual(result.failures, ['fatura já paga ou saldo alterado']);
+    assert.equal((await events()).length, before);
+    if (newAmount === 0) assert.equal(result.logs.at(-1).attempt_consumed, false);
+  }
+  console.log('PASS 008 R6 fatura paga/saldo alterado: mensagem própria, sem chamada remota; replay sem tentativa do core não marca consumo');
+
+  for (const invoice of [recurring, manual, race, uncertain, decline, missing, invalid]) {
+    const logs = (await state(invoice)).logs;
+    assert(logs.filter(log => !['blocked', 'declined'].includes(log.state)).every(log => log.attempt_consumed === false));
+  }
+  assert((await state(decline)).logs.some(log => log.state === 'declined' && log.attempt_consumed === true));
+  console.log('PASS 008 R7 consumo: sucesso, recuperação, endereço omitido e transporte não marcam tentativa consumida; saída de falha real marca');
 
   await php({ action: 'no-origin', client: client.id });
   const noOrigin = await create(); before = (await events()).length;

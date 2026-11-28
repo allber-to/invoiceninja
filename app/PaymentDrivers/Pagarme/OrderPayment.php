@@ -4,6 +4,7 @@ namespace App\PaymentDrivers\Pagarme;
 
 use App\Models\GatewayType;
 use App\Models\Payment;
+use App\Models\PaymentHash;
 use App\Models\PaymentType;
 use App\PaymentDrivers\PagarmePaymentDriver;
 use Illuminate\Support\Facades\DB;
@@ -34,6 +35,11 @@ class OrderPayment
             || $amount > 2147483647) {
             throw new ApiException();
         }
+        if ($amount > (int) round($hash->amount_with_fee() * 100)) {
+            $hash->withData('pagarme_attempt', array_replace($attempt, ['state' => 'uncertain', 'charge_id' => $chargeId]));
+            $this->driver->logFailure('order_amount_exceeded', 0);
+            throw new ApiException();
+        }
         $hash->withData('pagarme_attempt', $attempt + ['charge_id' => $chargeId, 'amount' => $amount, 'status' => $status]);
 
         return DB::transaction(function () use ($hash, $amount, $chargeId, $status, $attempt) {
@@ -52,6 +58,10 @@ class OrderPayment
                 'gateway_type_id' => GatewayType::CREDIT_CARD, 'payment_type' => PaymentType::CREDIT_CARD_OTHER,
                 'idempotency_key' => $hash->hash,
             ], $status === 'paid' ? Payment::STATUS_COMPLETED : Payment::STATUS_PENDING);
+            // Invalidate existing intents under the invoice locks, including hashes created in the same second.
+            PaymentHash::whereIn('fee_invoice_id', $payment->invoices()->pluck('invoices.id'))
+                ->whereNull('payment_id')->where('id', '!=', $hash->id)
+                ->update(['data->pagarme_invalidated' => true]);
             $hash->withData('pagarme_attempt', array_replace($attempt, ['state' => 'recorded', 'charge_id' => $chargeId, 'amount' => $amount, 'status' => $status]));
 
             return $payment;

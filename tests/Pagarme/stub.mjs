@@ -12,6 +12,7 @@ let orderMode = {};
 const orderResponses = new Map();
 const disconnects = new Map();
 const timeouts = new Map();
+const retryStatuses = new Map();
 let lookupHidden = false;
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://stub');
@@ -68,6 +69,7 @@ http.createServer(async (req, res) => {
       || (!!card.card_id === !!card.card_token) || (event.cvvPresent && !validCvv)) return send(422);
     if ((disconnects.get(key) || 0) > 0) { disconnects.set(key, disconnects.get(key) - 1); return req.socket.destroy(); }
     if ((timeouts.get(key) || 0) > 0) { timeouts.set(key, timeouts.get(key) - 1); await new Promise(resolve => setTimeout(resolve, 21000)); }
+    if (retryStatuses.has(key)) { const status = retryStatuses.get(key); retryStatuses.delete(key); return send(status); }
     if (orderResponses.has(key)) return send(200, orderResponses.get(key));
     const mode = orderMode; orderMode = {};
     orders++;
@@ -87,6 +89,7 @@ http.createServer(async (req, res) => {
     if (mode.card === 'missing') delete result.charges[0].last_transaction.card;
     if (mode.card === 'incomplete') delete result.charges[0].last_transaction.card.last_four_digits;
     orderResponses.set(key, result);
+    if (mode.retry_status) retryStatuses.set(key, Number(mode.retry_status));
     if (mode.disconnect) { disconnects.set(key, Number(mode.disconnect) - 1); return req.socket.destroy(); }
     if (mode.timeout) { timeouts.set(key, Number(mode.timeout) - 1); await new Promise(resolve => setTimeout(resolve, 21000)); }
     return send(200, result);

@@ -525,6 +525,21 @@ try {
   assert.equal(Number((await invoiceState(partialInvoice)).balance), 23.45);
   console.log('PASS 007 D4: charge de 10000 em pedido de 12345 gera Payment de 100,00 e saldo de 23,45');
 
+  const stalePartial = await createInvoice(first, 100);
+  await api(`invoices/${stalePartial.id}`, 'PUT', { partial: 30 });
+  await checkout({ ...stalePartial, balance: 30 });
+  const firstPartial = { ...await paymentFields(), token: savedToken.id, password: cvv };
+  await checkout({ ...stalePartial, balance: 30 });
+  const secondPartial = { ...await paymentFields(), token: savedToken.id, password: cvv };
+  const beforePartial = (await state()).orders;
+  await postPayment(firstPartial);
+  assert((await postPayment(secondPartial)).includes('O saldo da fatura mudou'));
+  assert.equal((await state()).orders, beforePartial + 1);
+  assert.equal((await payments(stalePartial)).length, 1);
+  assert.equal(Number((await payments(stalePartial))[0].amount), 30);
+  assert.equal(Number((await invoiceState(stalePartial)).balance), 70);
+  console.log('PASS 008 R2 regressão portal: duas intenções de R$ 30 para a mesma fatura de R$ 100; segunda invalidada e saldo preservado em R$ 70');
+
   for (const [policy, choice, shouldSave] of [['optin', 'false', false], ['optin', 'true', true], ['optout', 'true', true], ['optout', 'false', false], ['off', 'true', false]]) {
     await api(`company_gateways/${createdGateway.id}`, 'PUT', { gateway_key: gateway.key, token_billing: policy,
       config: JSON.stringify({ secretKey: secret, publicKey: 'pk_test_Story006', statementDescriptor: 'ALLBERTO' }) });
@@ -554,6 +569,22 @@ try {
   assert.equal(Number(feePayment.applied), 1);
   assert.equal(Number((await invoiceState(feeInvoice)).balance), 124.45);
   assert.equal((await state()).events.filter(event => event.path.endsWith('/orders')).at(-1).amount, 12545);
+  for (const amount of [12545, 12546]) {
+    const invoice = await createInvoice(); await checkout(invoice);
+    const fields = { ...await paymentFields(), token: savedToken.id, password: cvv };
+    await stubControl('/__order?amount=' + amount);
+    const text = await postPayment(fields);
+    if (amount === 12545) {
+      assert.equal(Number((await payments(invoice))[0].amount), 125.45);
+      assert.equal(Number((await invoiceState(invoice)).balance), 0);
+    } else {
+      assert(text.includes('aguarda confirmação'));
+      assert.equal((await payments(invoice)).length, 0);
+      assert.equal(Number((await invoiceState(invoice)).balance), 123.45);
+      assert.equal(JSON.parse(php('portal-state', fields.payment_hash)).attempt.state, 'uncertain');
+    }
+  }
+  console.log('PASS 008 R5 regressão portal/taxa: captura igual a amount_with_fee aceita; um centavo acima bloqueia sem Payment nem aplicação de taxa');
   await api(`company_gateways/${createdGateway.id}`, 'PUT', { gateway_key: gateway.key,
     config: JSON.stringify({ secretKey: secret, publicKey: 'pk_test_Story006', statementDescriptor: 'ALLBERTO' }),
     fees_and_limits: { '1': { is_enabled: true, min_limit: -1, max_limit: -1, fee_amount: 0, fee_percent: 0 } } });
@@ -568,6 +599,16 @@ try {
   await postPayment({ ...await paymentFields(), token: savedToken.id, password: cvv });
   assert.equal((await payments(rejectedInvoice)).length, 1);
   console.log('PASS 007 HTTP 422: recusa segura sem pagamento; novo checkout pode corrigir e tentar novamente');
+
+  for (const status of [401, 403]) {
+    const invoice = await createInvoice(); await checkout(invoice);
+    await stubControl('/__order?status=' + status);
+    const text = await postPayment({ ...await paymentFields(), token: savedToken.id, password: cvv });
+    assert(text.includes('O serviço de pagamento está temporariamente indisponível'));
+    assert(!text.includes('Confira seu cadastro e cartão'));
+    assert.equal((await payments(invoice)).length, 0);
+  }
+  console.log('PASS 008 R4 regressão portal: HTTP 401/403 informa indisponibilidade do serviço sem culpar cartão/cadastro');
 
   const uncertainInvoice = await createInvoice(); await checkout(uncertainInvoice);
   await stubControl('/__order?status=unavailable');

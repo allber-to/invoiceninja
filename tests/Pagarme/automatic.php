@@ -103,6 +103,25 @@ switch ($input['action']) {
     case 'job':
         AutoBill::dispatchSync($invoice->id, $invoice->company->db);
         break;
+    case 'prepare':
+        // Pause the native job after persisting its intent, before entering the driver.
+        $prepared = false;
+        PaymentHash::created(function () use (&$prepared) {
+            $prepared = true;
+            throw new RuntimeException('Story 008: intenção preparada para escalonamento determinístico.');
+        });
+        AutoBill::dispatchSync($invoice->id, $invoice->company->db);
+        ensure008($prepared);
+        break;
+    case 'resume':
+        $hash = PaymentHash::where('fee_invoice_id', $invoice->id)->where('hash', $input['hash'])->sole();
+        $token = $invoice->client->gateway_tokens()->where('is_default', true)->sole();
+        try {
+            $token->gateway->driver($invoice->client)->tokenBilling($token, $hash);
+        } catch (App\Exceptions\PaymentFailed $exception) {
+            $failures[] = $exception->getMessage();
+        }
+        break;
     case 'no-origin':
         $token = $client->gateway_tokens()->where('is_default', true)->sole();
         $meta = $token->meta;
@@ -122,12 +141,15 @@ switch ($input['action']) {
 $result = ['failures' => $failures, 'mails' => $mails, 'deliveries' => $deliveries];
 if ($invoice) {
     $invoice->refresh();
-    $result += ['id' => $invoice->hashed_id, 'status' => $invoice->status_id, 'balance' => $invoice->balance,
+    $result += ['id' => $invoice->hashed_id, 'status' => $invoice->status_id, 'balance' => $invoice->balance, 'partial' => $invoice->partial,
         'auto_bill' => $invoice->auto_bill_enabled, 'tries' => $invoice->auto_bill_tries,
         'payments' => $invoice->payments()->get()->map(fn ($payment) => ['status' => $payment->status_id,
             'amount' => $payment->amount, 'reference' => $payment->transaction_reference, 'applied' => $payment->applied])->all(),
         'attempts' => PaymentHash::where('fee_invoice_id', $invoice->id)->get()->map(fn ($hash) =>
-            ['hash' => $hash->hash, 'attempt' => $hash->data->pagarme_attempt ?? null, 'payment_id' => $hash->payment_id])->all(),
+            ['hash' => $hash->hash, 'attempt' => $hash->data->pagarme_attempt ?? null, 'payment_id' => $hash->payment_id,
+                'invalidated' => $hash->data->pagarme_invalidated ?? false, 'amount' => $hash->amount_with_fee()])->all(),
+        'amount_rejections' => DB::table('system_logs')->where('type_id', 9001)->where('company_id', $invoice->company_id)
+            ->where('log->operation', 'order_amount_exceeded')->count(),
         'logs' => DB::table('system_logs')->where('type_id', 9001)->where('log->invoice_id', $invoice->id)->orderBy('id')
             ->pluck('log')->map(fn ($log) => json_decode($log, true))->all(),
     ];

@@ -20,11 +20,11 @@
  Container allberto-pagarme-006-app-1 Created
  Container allberto-pagarme-006-nginx-1 Creating
  Container allberto-pagarme-006-nginx-1 Created
+ Container allberto-pagarme-006-mysql-1 Starting
  Container allberto-pagarme-006-pagarme-stub-1 Starting
  Container allberto-pagarme-006-redis-1 Starting
- Container allberto-pagarme-006-mysql-1 Starting
- Container allberto-pagarme-006-mysql-1 Started
  Container allberto-pagarme-006-redis-1 Started
+ Container allberto-pagarme-006-mysql-1 Started
  Container allberto-pagarme-006-redis-1 Waiting
  Container allberto-pagarme-006-mysql-1 Waiting
  Container allberto-pagarme-006-pagarme-stub-1 Started
@@ -36,15 +36,15 @@
  Container allberto-pagarme-006-app-1 Healthy
  Container allberto-pagarme-006-nginx-1 Starting
  Container allberto-pagarme-006-nginx-1 Started
+ Container allberto-pagarme-006-redis-1 Waiting
  Container allberto-pagarme-006-app-1 Waiting
  Container allberto-pagarme-006-pagarme-stub-1 Waiting
  Container allberto-pagarme-006-nginx-1 Waiting
  Container allberto-pagarme-006-mysql-1 Waiting
- Container allberto-pagarme-006-redis-1 Waiting
- Container allberto-pagarme-006-mysql-1 Healthy
- Container allberto-pagarme-006-nginx-1 Healthy
  Container allberto-pagarme-006-pagarme-stub-1 Healthy
+ Container allberto-pagarme-006-mysql-1 Healthy
  Container allberto-pagarme-006-redis-1 Healthy
+ Container allberto-pagarme-006-nginx-1 Healthy
  Container allberto-pagarme-006-app-1 Healthy
 
    INFO  Nothing to migrate.
@@ -115,30 +115,40 @@ PASS 007 C6: dois POST concorrentes, uma chamada de pedido, uma cobrança e um P
 PASS 007 D3: duas tentativas concorrentes com hashes diferentes reconferem saldo sob a mesma trava; uma cobrança
 PASS 007 endereço: cadastro incompleto bloqueia formulário; UF/CEP/cidade inválidos bloqueiam POST, zero chamadas
 PASS 007 D4: charge de 10000 em pedido de 12345 gera Payment de 100,00 e saldo de 23,45
+PASS 008 R2 regressão portal: duas intenções de R$ 30 para a mesma fatura de R$ 100; segunda invalidada e saldo preservado em R$ 70
 PASS 007 opção de salvar: always, optin, optout e off respeitados; off ignora store_card adulterado
+PASS 008 R5 regressão portal/taxa: captura igual a amount_with_fee aceita; um centavo acima bloqueia sem Payment nem aplicação de taxa
 PASS 007 D4/taxa: pedido 12545 inclui taxa de 200; captura de 100 gera Payment/aplicação de 1,00 e saldo 124,45
 PASS 007 HTTP 422: recusa segura sem pagamento; novo checkout pode corrigir e tentar novamente
+PASS 008 R4 regressão portal: HTTP 401/403 informa indisponibilidade do serviço sem culpar cartão/cadastro
 PASS 007 D3: HTTP 503 persiste tentativa incerta; novo PaymentHash da mesma fatura não chama o stub
 PASS 008 pré-condições: créditos e pagamentos não aplicados desligados; flag de recorrência false; dois cartões, um padrão
 PASS 008 C1: SendRecurring emite Enviada; AutoBillCron → AutoBill cobra no cartão padrão sem CVV; paga; segundo cron não cobra
 PASS 008 C2: POST /api/v1/invoices/bulk action=auto_bill; Payment COMPLETED, fatura paga e log 9001, sem CVV
 PASS 008 C3: dois processos Docker simultâneos executam AutoBill real; uma chamada, um Payment; perdedor emite exceção e log com tentativa consumida
 PASS 008 C3 recusa concorrente: trava sem espera impede que o perdedor tente novamente após a recusa rápida do vencedor
+PASS 008 R2 parcial desatualizada: dois jobs preparam R$ 30 em fatura de R$ 100; ambas as ordens de execução cobram só uma parcial; intenção nova pode cobrar R$ 70
 PASS 008 transporte disconnect=1: uma repetição com mesma Idempotency-Key; uma captura e um Payment
 PASS 008 transporte timeout=true: uma repetição com mesma Idempotency-Key; uma captura e um Payment
 PASS 008 C4 bloqueio: duas falhas de rede deixam tentativa incerta sem Payment; próximo cron consulta e não faz novo POST
 PASS 008 C4 resolução: GET por código/cliente + metadata do hash encontra captura anterior; registra Payment sem novo pedido
+PASS 008 R1 repetição: desconexão + HTTP 302/400/401/403/404/412/422/429/500/503 mantém uncertain sem Payment/aviso; próximo cron faz só GET e recupera captura
+PASS 008 R1 recusa definitiva: após desconexão, charge failed em resposta 2xx permite declined e aviso
 PASS 008 C4 análise: consulta resolve tentativa incerta em Payment PENDING; nenhum novo POST, inclusive no cron seguinte
 PASS 008 timeout repetido: dois prazos HTTP de 20 s esgotados, mesma chave, tentativa incerta e nenhum Payment
 PASS 008 worker interrompido: tentativa in_progress sem resultado também bloqueia; consulta vazia não autoriza nova cobrança
 PASS 008 C5: recusa mantém fatura Enviada/aberta; motivo seguro, sendFailureMail executado, log 9001 e tentativa consumida
 PASS 008 D5: três recusas desligam auto-bill pelo core; nenhum Payment
 PASS 008 C6: processing e pending criam Payment PENDING; saldo zero e contador zerado; cron seguinte não cobra
+PASS 008 R3 parcial em análise: processing/pending de R$ 30 deixa R$ 70; vencimento atingido e cron bloqueado sem chamada à API
 PASS 008 endereço: ausente ou inválido é omitido; cobrança concluída e aviso no log; endereço válido enviado
 PASS 008 D6: flag ligada usa recurrence_cycle=subsequent e origem do meta; desligada omite ambos
 PASS 008 emissão: SendRecurring com auto_bill_date=on_send_date cobra e paga antes do vencimento, sem CVV
 PASS 008 valor capturado: pedido 12345 com paid_amount=10000 gera Payment de 100,00 e saldo de 23,45
-PASS 008 401/403: sem retentativa nem Payment; pagador recebe texto genérico e log preserva status HTTP
+PASS 008 R4 401/403: serviço indisponível, status só no log; zero Payment, retentativa ou aviso ao cliente, inclusive replay do hash
+PASS 008 R5 captura excedente: um centavo acima de amount_with_fee mantém uncertain, log e saldo intacto; consulta também rejeita sem Payment
+PASS 008 R6 fatura paga/saldo alterado: mensagem própria, sem chamada remota; replay sem tentativa do core não marca consumo
+PASS 008 R7 consumo: sucesso, recuperação, endereço omitido e transporte não marcam tentativa consumida; saída de falha real marca
 PASS 008 D6 sem origem: flag ligada bloqueia antes da API; não inventa referência
 PASS chave primária composta na 000006; duas reexecuções preservam clientes existentes
 PASS busca em todas as tabelas e logs: PAN=0, CVV=0, segredo em texto=0; credencial criptografada
@@ -157,8 +167,8 @@ PASS integração real local; 14 tokenizações interceptadas, zero chamadas à 
  Container allberto-pagarme-006-app-1 Stopped
  Container allberto-pagarme-006-app-1 Removing
  Container allberto-pagarme-006-app-1 Removed
- Container allberto-pagarme-006-mysql-1 Stopping
  Container allberto-pagarme-006-redis-1 Stopping
+ Container allberto-pagarme-006-mysql-1 Stopping
  Container allberto-pagarme-006-redis-1 Stopped
  Container allberto-pagarme-006-redis-1 Removing
  Container allberto-pagarme-006-redis-1 Removed
@@ -166,14 +176,14 @@ PASS integração real local; 14 tokenizações interceptadas, zero chamadas à 
  Container allberto-pagarme-006-mysql-1 Removing
  Container allberto-pagarme-006-mysql-1 Removed
  Volume allberto-pagarme-006_redis_data Removing
- Network allberto-pagarme-006_edge Removing
- Network allberto-pagarme-006_backend Removing
- Volume allberto-pagarme-006_app_public Removing
- Volume allberto-pagarme-006_app_storage Removing
  Volume allberto-pagarme-006_mysql_data Removing
- Volume allberto-pagarme-006_redis_data Removed
+ Volume allberto-pagarme-006_app_storage Removing
+ Volume allberto-pagarme-006_app_public Removing
+ Network allberto-pagarme-006_backend Removing
+ Network allberto-pagarme-006_edge Removing
  Volume allberto-pagarme-006_mysql_data Removed
  Volume allberto-pagarme-006_app_public Removed
+ Volume allberto-pagarme-006_redis_data Removed
  Volume allberto-pagarme-006_app_storage Removed
  Network allberto-pagarme-006_edge Removed
  Network allberto-pagarme-006_backend Removed

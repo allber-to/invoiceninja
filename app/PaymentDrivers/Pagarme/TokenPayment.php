@@ -15,12 +15,14 @@ use Illuminate\Contracts\Cache\LockTimeoutException;
 class TokenPayment
 {
     public const IN_PROGRESS = 'cobrança da fatura já em andamento';
+    public const BALANCE_CHANGED = 'fatura já paga ou saldo alterado';
 
     public function __construct(private PagarmePaymentDriver $driver) {}
 
     public function pay(ClientGatewayToken $token, PaymentHash $hash): Payment
     {
         $this->driver->setPaymentHash($hash);
+        $attemptConsumed = $hash->fee_invoice?->auto_bill_tries > 0;
         try {
             $client = $this->driver->client;
             $gateway = $this->driver->company_gateway;
@@ -51,9 +53,12 @@ class TokenPayment
                 if ($unfinished) {
                     return $this->resolve($unfinished, $token);
                 }
-                if (! $invoice->isPayable() || $hash->invoices()[0]->amount <= 0
-                    || round($hash->invoices()[0]->amount * 100) > round($invoice->balance * 100)) {
+                if ($invoice->payments()->where('status_id', Payment::STATUS_PENDING)->exists()) {
                     throw new PaymentFailed(self::IN_PROGRESS, 409);
+                }
+                if (($hash->data->pagarme_invalidated ?? false) || ! $invoice->isPayable() || $hash->invoices()[0]->amount <= 0
+                    || round($hash->invoices()[0]->amount * 100) > round($invoice->balance * 100)) {
+                    throw new PaymentFailed(self::BALANCE_CHANGED, 409);
                 }
                 if (($hash->data->pagarme_attempt->state ?? null) === 'declined') {
                     throw new PaymentFailed($hash->data->pagarme_attempt->message, 422);
@@ -81,6 +86,7 @@ class TokenPayment
                 }
                 $hash->withData('pagarme_attempt', ['state' => 'in_progress', 'invoice_ids' => [$invoice->id],
                     'customer_id' => $token->gateway_customer_reference]);
+                $retried = false;
                 try {
                     try {
                         $response = $this->driver->api()->createOrder($order);
@@ -88,6 +94,7 @@ class TokenPayment
                         if (! $exception->transportFailure) {
                             throw $exception;
                         }
+                        $retried = true;
                         $this->log('transport_retry', 'Falha de transporte; repetindo uma vez com a mesma chave de idempotência.');
                         $response = $this->driver->api()->createOrder($order);
                     }
@@ -96,10 +103,13 @@ class TokenPayment
                 } catch (\Throwable $exception) {
                     $attempt = (array) $hash->refresh()->data->pagarme_attempt;
                     if ($attempt['state'] === 'in_progress') {
-                        $declined = $exception instanceof ApiException && in_array($exception->getCode(), [400, 401, 403, 404, 412, 422], true);
+                        $declined = ! $retried && $exception instanceof ApiException && in_array($exception->getCode(), [400, 401, 403, 404, 412, 422], true);
                         $attempt['state'] = $declined ? 'declined' : 'uncertain';
                         if ($declined) {
-                            $attempt['message'] = 'Não foi possível processar o pagamento. Confira seu cadastro e cartão ou entre em contato com o suporte.';
+                            $attempt['http_status'] = $exception->getCode();
+                            $attempt['message'] = in_array($exception->getCode(), [401, 403], true)
+                                ? $exception->getMessage()
+                                : 'Não foi possível processar o pagamento. Confira seu cadastro e cartão ou entre em contato com o suporte.';
                         }
                         // Persist before releasing the lock, including failures after the remote capture.
                         $hash->withData('pagarme_attempt', $attempt);
@@ -111,15 +121,18 @@ class TokenPayment
             $hash = $this->driver->payment_hash->refresh();
             $attempt = (array) ($hash->data->pagarme_attempt ?? []);
             $declined = ($attempt['state'] ?? null) === 'declined';
+            $serviceUnavailable = in_array($attempt['http_status'] ?? null, [401, 403], true)
+                || ($exception instanceof ApiException && in_array($exception->getCode(), [401, 403], true));
             $message = match (true) {
                 $exception instanceof LockTimeoutException => self::IN_PROGRESS,
+                $serviceUnavailable => (new ApiException(401))->getMessage(),
                 $declined => $attempt['message'],
                 $exception instanceof PaymentFailed, $exception instanceof \InvalidArgumentException => $exception->getMessage(),
                 ($attempt['state'] ?? null) === 'uncertain' => self::IN_PROGRESS,
                 default => 'Não foi possível iniciar a cobrança. Entre em contato com o suporte.',
             };
-            $this->log($declined ? 'declined' : 'blocked', $message, (int) $exception->getCode());
-            if ($declined) {
+            $this->log($declined ? 'declined' : 'blocked', $message, (int) $exception->getCode(), $attemptConsumed);
+            if ($declined && ! $serviceUnavailable) {
                 try {
                     $this->driver->sendFailureMail($message);
                 } catch (\Throwable) {
@@ -159,13 +172,13 @@ class TokenPayment
         return $this->record($matches[0], $customerId);
     }
 
-    private function log(string $state, string $message, int $status = 0): void
+    private function log(string $state, string $message, int $status = 0, bool $attemptConsumed = false): void
     {
         $hash = $this->driver->payment_hash;
         SystemLogger::dispatch([
             'operation' => 'token_billing', 'state' => $state, 'message' => $message, 'http_status' => $status,
             'invoice_id' => $hash->fee_invoice_id, 'payment_hash' => $hash->hash,
-            'attempt_consumed' => true, 'auto_bill_tries' => $hash->fee_invoice?->fresh()?->auto_bill_tries,
+            'attempt_consumed' => $attemptConsumed, 'auto_bill_tries' => $hash->fee_invoice?->fresh()?->auto_bill_tries,
         ], SystemLog::CATEGORY_GATEWAY_RESPONSE,
             $state === 'recorded' ? SystemLog::EVENT_GATEWAY_SUCCESS : SystemLog::EVENT_GATEWAY_FAILURE,
             PagarmePaymentDriver::SYSTEM_LOG_TYPE, $this->driver->client, $this->driver->client->company);

@@ -28,10 +28,12 @@ class CreditCard implements LivewireMethodInterface
 
     public function authorizeResponse(Request $request)
     {
+        abort_unless($request->isMethod('POST'), 405);
+
         try {
             $client = $this->driver->client;
             Payload::document($client->id_number, $client->vat_number);
-            $token = $request->input('pagarmetoken');
+            $token = $request->post('pagarmetoken');
             if (! is_string($token) || ! preg_match('/^token_[a-zA-Z0-9]{1,100}$/D', $token)) {
                 throw new \InvalidArgumentException('Não foi possível tokenizar o cartão. Tente novamente.');
             }
@@ -65,7 +67,7 @@ class CreditCard implements LivewireMethodInterface
             ?: DB::table('pagarme_customers')->where($scope)->value('customer_id');
         $api = $this->driver->api();
         if (! $customerId) {
-            $customerId = $api->createCustomer($customer, hash('sha256', 'pagarme:customer:' . implode(':', $scope)));
+            $customerId = $api->createCustomer($customer, hash('sha256', 'pagarme:customer:' . implode(':', $scope) . ':' . json_encode($customer, JSON_THROW_ON_ERROR)));
         }
         Payload::id($customerId, 'cus');
 

@@ -5,6 +5,8 @@ let customers = 0;
 let cards = 0;
 let failCard = false;
 let failDelete = false;
+let failCustomer = false;
+let brand = 'Visa';
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://stub');
   const send = (status, body = {}) => {
@@ -14,6 +16,8 @@ http.createServer(async (req, res) => {
   if (url.pathname === '/__state') return send(200, { events, customers, cards });
   if (url.pathname === '/__fail-card') { failCard = true; return send(200); }
   if (url.pathname === '/__fail-delete') { failDelete = true; return send(200); }
+  if (url.pathname === '/__fail-customer') { failCustomer = true; return send(200); }
+  if (url.pathname === '/__brand') { brand = url.searchParams.get('value'); return send(200); }
   let raw = '';
   for await (const chunk of req) raw += chunk;
   let body;
@@ -22,6 +26,8 @@ http.createServer(async (req, res) => {
   events.push(event);
   if (!req.headers.authorization?.startsWith('Basic ')) return send(401);
   if (req.method === 'POST' && url.pathname === '/core/v5/customers') {
+    event.idempotencyKey = req.headers['idempotency-key'];
+    if (failCustomer) { failCustomer = false; return send(422); }
     if (!body.document || !body.type) return send(422);
     customers++;
     return send(200, { id: `cus_Stub${customers}` });
@@ -31,7 +37,7 @@ http.createServer(async (req, res) => {
     if (!/^token_\w+$/.test(body.token)) return send(422);
     if (failCard) { failCard = false; return send(412, { message: 'Untrusted error body must never be logged' }); }
     cards++;
-    return send(200, { id: `card_Stub${cards}`, brand: 'Visa', last_four_digits: '1111', exp_month: 12, exp_year: 2030 });
+    return send(200, { id: `card_Stub${cards}`, brand, last_four_digits: '1111', exp_month: 12, exp_year: 2030 });
   }
   if (req.method === 'DELETE' && /^\/core\/v5\/customers\/cus_\w+\/cards\/card_\w+$/.test(url.pathname)) {
     if (failDelete) { failDelete = false; return send(503, { message: 'Untrusted delete error' }); }

@@ -32,7 +32,8 @@ with tempfile.TemporaryDirectory(prefix='allberto-006-') as temporary:
     envfile.chmod(0o600)
     overlay = ['app/Models/Gateway.php', 'app/Console/Commands/PagarmeEnsureGateway.php', 'app/PaymentDrivers/PagarmePaymentDriver.php',
                'app/PaymentDrivers/Pagarme', 'resources/views/portal/ninja2020/gateways/pagarme',
-               'database/migrations/2026_11_28_000006_add_pagarme_gateway.php', 'tests/Pagarme']
+               'config/pagarme.php', 'database/migrations/2026_11_28_000006_add_pagarme_gateway.php',
+               'database/migrations/2026_11_28_000007_add_primary_key_to_pagarme_customers.php', 'tests/Pagarme']
     volumes = [f'{ROOT / path}:/var/www/html/{path}:ro' for path in overlay]
     override = temp / 'overlay.yml'
     override.write_text(f'''services:
@@ -56,6 +57,7 @@ with tempfile.TemporaryDirectory(prefix='allberto-006-') as temporary:
         run(compose + ['up', '-d', '--wait', '--wait-timeout', '240'])
         run(compose + ['exec', '-T', 'app', 'php', 'artisan', 'migrate', '--force'])
         run(compose + ['exec', '-T', 'app', 'php', 'artisan', 'pagarme:ensure-gateway'])
+        run(compose + ['exec', '-T', 'app', 'php', 'artisan', 'config:cache'])
         php_files = []
         for path in overlay:
             target = ROOT / path

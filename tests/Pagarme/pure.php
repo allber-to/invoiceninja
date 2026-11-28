@@ -48,17 +48,33 @@ check(Payload::document('invalid', '529.982.247-25') === '52998224725', 'Invalid
 rejects(fn () => Payload::document(null, '123'), InvalidArgumentException::class);
 $customer = Payload::customer(['id_number' => '52998224725', 'name' => 'Cliente Teste', 'email' => 'cliente@example.test', 'code' => 'client001']);
 check($customer['type'] === 'individual' && ! isset($customer['phones'], $customer['address']), 'No invented phone/address');
-$complete = Payload::customer(['vat_number' => '11222333000181', 'name' => 'Empresa Teste', 'email' => 'empresa@example.test', 'code' => 'client002', 'phone' => '+55 (11) 99999-0000', 'country' => 'BR', 'address1' => '100, Rua Teste, Centro', 'postal_code' => '01001-000']);
+$client = ['vat_number' => '11222333000181', 'name' => 'Empresa Teste', 'email' => 'empresa@example.test', 'code' => 'client002', 'phone' => '+55 (11) 99999-0000', 'country' => 'BR', 'address1' => '100, Rua Teste, Centro', 'postal_code' => '01001-000', 'city' => 'São Paulo', 'state' => 'SP'];
+$complete = Payload::customer($client);
 check($complete['type'] === 'company' && $complete['phones']['mobile_phone']['area_code'] === '11' && $complete['address']['zip_code'] === '01001000', 'Customer mapping');
-echo "PASS documento, fallback e payload de cliente sem dados fictícios\n";
+check($complete['address']['line_1'] === $client['address1'] && ! isset($complete['address']['line_2']), 'Preserve street/number and optional complement');
+foreach (['address1', 'postal_code', 'city', 'state', 'country'] as $required) {
+    foreach ([null, '', '   '] as $missing) {
+        check(! isset(Payload::customer(array_replace($client, [$required => $missing]))['address']), 'Incomplete address must be omitted');
+    }
+}
+check(Payload::customer(array_replace($client, ['address1' => 'Rua Sem Número', 'address2' => 'Sala 2']))['address']['line_2'] === 'Sala 2', 'No invented street number');
+echo "PASS documento, fallback e cliente: endereço só completo, número/complemento preservados quando presentes\n";
 
 $safeCard = ['id' => 'card_Test1', 'brand' => 'Visa', 'last_four_digits' => '1111', 'exp_month' => 12, 'exp_year' => 30];
 $mapped = Payload::card($safeCard + ['unexpected_field' => 'must not persist']);
 check($mapped['token'] === 'card_Test1' && $mapped['payment_meta']->exp_year === 2030 && count((array) $mapped['payment_meta']) === 5, 'Card allowlist');
-foreach ([['brand' => []], ['last_four_digits' => 'invalid'], ['exp_month' => 13], ['id' => '../other']] as $invalid) {
+foreach ([['brand' => 'Elo', 'expected' => 'elo'], ['brand' => 'Amex', 'expected' => 'amex'],
+    ['brand' => ' Nova_Bandeira-42!<> ', 'expected' => 'nova_bandeira-42'],
+    ['brand' => str_repeat('A', 40), 'expected' => str_repeat('a', 30)],
+    ['brand' => '0', 'expected' => '0'], ['brand' => null, 'expected' => 'unknown'],
+    ['brand' => '  <> ', 'expected' => 'unknown'], ['brand' => [], 'expected' => 'unknown']] as $brand) {
+    check(Payload::card(array_replace($safeCard, ['brand' => $brand['brand']]))['payment_meta']->brand === $brand['expected'], 'Brand sanitization');
+}
+foreach ([['last_four_digits' => 'invalid'], ['last_four_digits' => 1111], ['exp_month' => 0], ['exp_month' => 13],
+    ['exp_year' => 'invalid'], ['exp_year' => -1], ['exp_year' => 10000], ['id' => '../other']] as $invalid) {
     rejects(fn () => Payload::card(array_replace($safeCard, $invalid)), ApiException::class);
 }
-echo "PASS mapeamento de cartão e rejeição de respostas inválidas\n";
+echo "PASS bandeiras abertas saneadas (30 caracteres/unknown); id, final e validade inválidos rejeitados\n";
 
 $secret = 'sk_test_' . bin2hex(random_bytes(16));
 $history = [];

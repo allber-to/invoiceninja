@@ -1,14 +1,77 @@
+diff --git a/src/pages/clients/show/components/GatewayTypeIcon.tsx b/src/pages/clients/show/components/GatewayTypeIcon.tsx
+index 2e1edcab5..f4f0218ce 100644
+--- a/src/pages/clients/show/components/GatewayTypeIcon.tsx
++++ b/src/pages/clients/show/components/GatewayTypeIcon.tsx
+@@ -34,6 +34,7 @@ export const availableGatewayLogos = [
+   'paypal_ppcp',
+   'visa',
+   'american_express',
++  'amex',
+   'mastercard',
+   'paypal_platform',
+   'authorize',
+@@ -59,6 +60,7 @@ export type GatewayLogoName =
+   | 'paypal_ppcp'
+   | 'visa'
+   | 'american_express'
++  | 'amex'
+   | 'mastercard'
+   | 'paypal_platform'
+   | 'authorize'
+@@ -80,7 +82,7 @@ export type GatewayLogoName =
+   | 'payware';
+
+ interface Props {
+-  name: GatewayLogoName;
++  name: string;
+   style?: CSSProperties;
+ }
+
+@@ -95,6 +97,7 @@ export function GatewayTypeIcon(props: Props) {
+         />
+       );
+
++    case 'amex':
+     case 'american_express':
+       return (
+         <img
+@@ -283,6 +286,6 @@ export function GatewayTypeIcon(props: Props) {
+       );
+
+     default:
+-      return <></>;
++      return <span>{props.name}</span>;
+   }
+ }
+diff --git a/src/pages/clients/show/components/Gateways.tsx b/src/pages/clients/show/components/Gateways.tsx
+index f891870be..6b637bc6d 100644
+--- a/src/pages/clients/show/components/Gateways.tsx
++++ b/src/pages/clients/show/components/Gateways.tsx
+@@ -32,7 +32,7 @@ import { InfoCard } from '$app/components/InfoCard';
+ import { ChevronDown } from '$app/components/icons/ChevronDown';
+ import { Icon } from '$app/components/icons/Icon';
+ import { Modal } from '$app/components/Modal';
+-import { GatewayLogoName, GatewayTypeIcon } from './GatewayTypeIcon';
++import { GatewayTypeIcon } from './GatewayTypeIcon';
+
+ interface Props {
+   client: Client;
+@@ -206,9 +206,7 @@ export function Gateways(props: Props) {
+                     </div>
+
+                     <div className="flex items-center space-x-2">
+-                      <GatewayTypeIcon
+-                        name={token.meta.brand as GatewayLogoName}
+-                      />
++                      <GatewayTypeIcon name={token.meta.brand} />
+
+                       <div
+                         className="flex items-center"
+diff --git a/src/pages/settings/gateways/create/Create.tsx b/src/pages/settings/gateways/create/Create.tsx
+index 2b7360881..f85da8861 100644
 --- a/src/pages/settings/gateways/create/Create.tsx
 +++ b/src/pages/settings/gateways/create/Create.tsx
-@@ -60,6 +60,7 @@
- ];
-
- export const gatewaysDetails = [
-+  { name: 'pagarme', key: 'a11be7009001c0de5a6a7e0000000001' },
-   { name: 'stripe', key: 'd14dd26a37cecc30fdd65700bfb55b23' },
-   { name: 'stripe', key: 'd14dd26a47cecc30fdd65700bfb67b34' },
-   { name: 'paypal_platform', key: '80af24a6a691230bbec33e930ab40666' },
-@@ -495,9 +496,10 @@
+@@ -495,9 +495,10 @@ export function Create() {
          <div className="flex flex-wrap gap-4">
            {filteredGateways.map(
              (gateway, index) =>
@@ -22,7 +85,7 @@
                  <Card
                    key={index}
                    className="w-52 shadow-sm"
-@@ -508,16 +510,22 @@
+@@ -508,16 +509,22 @@ export function Create() {
                        className="flex justify-center items-center border-b w-full h-28"
                        style={{ borderColor: colors.$20 }}
                      >
@@ -55,9 +118,11 @@
                      </div>
 
                      <div
+diff --git a/src/pages/settings/system-logs/SystemLog.tsx b/src/pages/settings/system-logs/SystemLog.tsx
+index 91aec6989..7e8152e32 100644
 --- a/src/pages/settings/system-logs/SystemLog.tsx
 +++ b/src/pages/settings/system-logs/SystemLog.tsx
-@@ -169,6 +169,7 @@
+@@ -169,6 +169,7 @@ export function SystemLog() {
    ];
 
    const types: Category[] = [
@@ -65,3 +130,32 @@
      { id: 300, name: t('paypal') },
      { id: 301, name: t('payment_type_stripe') },
      { id: 302, name: t('ledger') },
+diff --git a/tests/unit/gateway-type-icon.test.ts b/tests/unit/gateway-type-icon.test.ts
+new file mode 100644
+index 000000000..c1461de26
+--- /dev/null
++++ b/tests/unit/gateway-type-icon.test.ts
+@@ -0,0 +1,23 @@
++import { createElement } from 'react';
++import { renderToStaticMarkup } from 'react-dom/server';
++import { describe, expect, it } from 'vitest';
++import { GatewayTypeIcon } from '$app/pages/clients/show/components/GatewayTypeIcon';
++
++describe('bandeiras dos cartões', () => {
++  it('preserva Visa e usa o ícone American Express para amex', () => {
++    const visa = renderToStaticMarkup(createElement(GatewayTypeIcon, { name: 'visa' }));
++    const amex = renderToStaticMarkup(createElement(GatewayTypeIcon, { name: 'amex' }));
++    const americanExpress = renderToStaticMarkup(createElement(GatewayTypeIcon, { name: 'american_express' }));
++
++    expect(visa).toContain('alt="Visa"');
++    expect(amex).toBe(americanExpress);
++    expect(amex).toContain('alt="American Express"');
++  });
++
++  it('identifica Elo, Hipercard e novas bandeiras em texto', () => {
++    for (const name of ['elo', 'hipercard', 'nova_bandeira', 'unknown']) {
++      expect(renderToStaticMarkup(createElement(GatewayTypeIcon, { name })))
++        .toBe(`<span>${name}</span>`);
++    }
++  });
++});

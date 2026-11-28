@@ -41,7 +41,7 @@ const createdGateway = (await api('company_gateways', 'POST', {
 })).data;
 assert(createdGateway.id);
 assert(JSON.stringify(createdGateway).includes(secret));
-console.log('LIMITAÇÃO critério 7: API administrativa nativa retorna secretKey para edição; não impresso nem persistido pela suíte');
+console.log('PASS critério 7: exceção administrativa nativa aceita pelos CTOs; secretKey não impresso nem persistido pela suíte');
 console.log(php('checks').trim());
 const createClient = async (name, document = '', vat = '') => (await api('clients', 'POST', {
   name, id_number: document, vat_number: vat, country_id: String(brazil.id),
@@ -132,6 +132,31 @@ async function removeCard(token) {
 }
 try {
   await openPortal(first);
+  const beforeCsrf = await state();
+  for (const method of ['GET', 'HEAD']) {
+    const status = await page.evaluate(async method => (await fetch('/client/payment_methods/confirm?method=1&pagarmetoken=token_Query', { method })).status, method);
+    assert.equal(status, 405, `${method} confirm must be rejected`);
+    assert.deepEqual(await state(), beforeCsrf, `${method} contacted stub`);
+    assert.equal((await listTokens(first)).length, 0, `${method} created a token`);
+  }
+  const csrfRejection = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/client/payment_methods');
+  const csrfMessage = await page.evaluate(async () => (await fetch('/client/payment_methods?method=1', {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'pagarmetoken=token_NoCsrf',
+  })).text());
+  // The native handler converts TokenMismatchException into a redirect with a flash message.
+  assert.equal((await csrfRejection).status(), 302);
+  assert(/Token de validação expirado|Validation token was expired/.test(csrfMessage), 'Native CSRF rejection message missing');
+  assert.deepEqual(await state(), beforeCsrf);
+  assert.equal((await listTokens(first)).length, 0);
+  await page.evaluate(async () => {
+    const csrf = document.querySelector('meta[name="csrf-token"]').content;
+    await fetch('/client/payment_methods?method=1&pagarmetoken=token_QueryOnly', {
+      method: 'POST', headers: { 'X-CSRF-TOKEN': csrf },
+    });
+  });
+  assert.deepEqual(await state(), beforeCsrf);
+  assert.equal((await listTokens(first)).length, 0);
+  console.log('PASS CSRF: GET/HEAD confirm=405, POST sem CSRF rejeitado (302/mensagem nativa) e token só na query ignorado; zero chamadas ao stub/tokens criados');
   await addCard();
   let tokens = await listTokens(first);
   assert.equal(tokens.length, 1);
@@ -144,12 +169,14 @@ try {
   assert(tokens[0].is_default);
   assert((await page.locator('body').innerText()).includes('1111'));
   console.log('PASS cadastro pelo portal: script oficial, somente token ao backend; card_id/customer_id/meta e exibição');
+  await stubControl('/__brand?value=Elo');
   await addCard();
   tokens = await listTokens(first);
   assert.equal(tokens.length, 2);
   assert.equal((await state()).customers, 1);
   assert.equal(tokens.find(token => token.is_default).token, 'card_Stub2');
   assert.equal(tokens.filter(token => token.is_default).length, 1);
+  assert.equal(tokens.find(token => token.is_default).meta.brand, 'elo');
   console.log('PASS segundo cartão reutiliza customer_id e se torna o único padrão');
   await removeCard(tokens.find(token => token.token === 'card_Stub1'));
   assert.equal((await listTokens(first)).length, 1);
@@ -175,6 +202,7 @@ try {
   console.log('PASS sem CPF/CNPJ: formulário bloqueado e POST direto sem chamada ao stub');
 
   await openPortal(partial);
+  await stubControl('/__brand?value=Amex');
   await stubControl('/__fail-card');
   await addCard();
   assert((await page.locator('body').innerText()).includes('verificação do cartão foi recusada'));
@@ -183,7 +211,27 @@ try {
   await addCard();
   assert.equal((await state()).customers, customersAfterDecline);
   assert.equal((await listTokens(partial))[0].gateway_customer_reference, 'cus_Stub2');
+  assert.equal((await listTokens(partial))[0].meta.brand, 'amex');
   console.log('PASS CNPJ alternativo, recusa 412, customer_id persistido e reutilizado na nova tentativa');
+  console.log('PASS Visa, Elo e Amex: bandeiras persistidas e devolvidas na API usada pelo painel');
+
+  const retryCustomer = await createClient('Story006D', '123.456.789-09');
+  await openPortal(retryCustomer);
+  const customerKeys = [];
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt === 2) await api(`clients/${retryCustomer.id}`, 'PUT', { name: 'Story006Corrigido' });
+    await stubControl('/__fail-customer');
+    await addCard();
+    customerKeys.push((await state()).events.filter(event => event.path === '/core/v5/customers').at(-1).idempotencyKey);
+    assert.equal((await listTokens(retryCustomer)).length, 0);
+  }
+  assert.match(customerKeys[0], /^[a-f0-9]{64}$/);
+  assert.equal(customerKeys[0], customerKeys[1]);
+  assert.notEqual(customerKeys[1], customerKeys[2]);
+  await stubControl('/__brand?value=Nova_Bandeira-42');
+  await addCard();
+  assert.equal((await listTokens(retryCustomer))[0].meta.brand, 'nova_bandeira-42');
+  console.log('PASS idempotência do cliente: payload igual mantém chave após 422; cadastro corrigido muda chave; bandeira nova aceita');
 
   tokenizeFailure = true;
   await fillCard();

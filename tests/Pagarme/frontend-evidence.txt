@@ -1,0 +1,71 @@
+28/11/2026 — frontend story 006, cópia temporária sem .git, .env ou node_modules prévios.
+Docker: --context desktop-linux run --rm -e HUSKY=0 -v <cópia>:/work -w /work node:22 <comando>
+Imagem: node:22@sha256:7c400d78797d8cbe3f6bb21d2227b86af4cd24b0014cc9f62ff989cc16de988e
+
+node:22 / cópia temporária: node --version
+v22.23.5
+EXIT 0
+
+node:22 / cópia temporária: npm ci --no-audit --no-fund
+npm warn deprecated lodash.isequal@4.5.0: This package is deprecated. Use require('node:util').isDeepStrictEqual instead.
+npm warn deprecated lodash.get@4.4.2: This package is deprecated. Use the optional chaining (?.) operator instead.
+npm warn deprecated backbone-undo@0.2.6: Package no longer supported. Contact Support at https://www.npmjs.com/support for more info.
+npm warn deprecated glob@10.5.0: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
+
+> @invoiceninja/ui@10.11.2026.1 prepare
+> husky install
+
+husky - HUSKY env variable is set to 0, skipping install
+
+added 919 packages in 2m
+npm notice
+npm notice New major version of npm available! 10.9.9 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+EXIT 0
+
+node:22 / cópia temporária: npx tsc --noEmit --incremental false
+npm notice
+npm notice New major version of npm available! 10.9.9 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+EXIT 0
+
+node:22 / cópia temporária: npm run lint
+
+> @invoiceninja/ui@10.11.2026.1 lint
+> biome lint src/
+
+Checked 1787 files in 396ms. No fixes applied.
+npm notice
+npm notice New major version of npm available! 10.9.9 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+EXIT 0
+
+node:22 / cópia temporária: npm test -- tests/unit/gateway-type-icon.test.ts
+
+> @invoiceninja/ui@10.11.2026.1 test
+> vitest run tests/unit/gateway-type-icon.test.ts
+
+
+ RUN  v4.1.10 /work
+
+ ✓ tests/unit/gateway-type-icon.test.ts (2 tests) 3ms
+
+ Test Files  1 passed (1)
+      Tests  2 passed (2)
+   Start at  15:01:43
+   Duration  188ms (transform 64ms, setup 0ms, import 96ms, tests 3ms, environment 0ms)
+
+npm notice
+npm notice New major version of npm available! 10.9.9 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+EXIT 0
+
+PASS limpeza: cópia temporária removida; nenhum node_modules no workspace.

@@ -28,7 +28,7 @@ class PagarmePaymentDriver extends BaseDriver implements LivewireMethodInterface
     {
         return new ApiClient(
             (string) $this->company_gateway->getConfigField('secretKey'),
-            env('PAGARME_API_BASE_URL', 'https://api.pagar.me/core/v5'),
+            config('pagarme.api_base_url'),
         );
     }
 

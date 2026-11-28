@@ -10,6 +10,7 @@ use App\PaymentDrivers\Pagarme\InvoiceLock;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 function verify(bool $condition, string $message): void
 {
@@ -20,6 +21,9 @@ function verify(bool $condition, string $message): void
 
 $mode = $argv[1] ?? 'checks';
 if ($mode === 'checks') {
+    verify($app->configurationIsCached(), 'Configuration is not cached');
+    verify(config('pagarme.api_base_url') === 'http://pagarme-stub:8080/core/v5', 'Cached Pagar.me URL missing');
+    echo "PASS config:cache preserva pagarme.api_base_url; fluxo usa somente o stub\n";
     $before = CompanyGateway::query()->pluck('config', 'id')->all();
     Cache::put('gateways', 'stale');
     $migration = require __DIR__ . '/../../database/migrations/2026_11_28_000006_add_pagarme_gateway.php';
@@ -57,6 +61,14 @@ if ($mode === 'checks') {
 }
 
 if ($mode === 'audit') {
+    $customers = DB::table('pagarme_customers')->orderBy('client_id')->get()->toJson();
+    $primaryMigration = require __DIR__ . '/../../database/migrations/2026_11_28_000007_add_primary_key_to_pagarme_customers.php';
+    $primaryMigration->down();
+    verify(! Schema::hasIndex('pagarme_customers', ['company_id', 'company_gateway_id', 'client_id'], 'primary'), 'Primary key rollback failed');
+    $primaryMigration->up();
+    verify(Schema::hasIndex('pagarme_customers', ['company_id', 'company_gateway_id', 'client_id'], 'primary'), 'Customer scope primary key missing');
+    verify(DB::table('pagarme_customers')->orderBy('client_id')->get()->toJson() === $customers, 'Primary key migration changed customers');
+    echo "PASS chave primária composta: migração adicional/rollback preservam clientes existentes\n";
     $needles = json_decode(stream_get_contents(STDIN), true, flags: JSON_THROW_ON_ERROR);
     $found = [];
     $scan = function (string $value, string $source) use ($needles, &$found) {

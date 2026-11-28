@@ -51,18 +51,23 @@ class Payload
 
     public static function address(array $client): array
     {
-        $address = array_filter([
-            'line_1' => $client['address1'] ?? null,
-            'line_2' => $client['address2'] ?? null,
+        $address = array_filter(array_map('trim', [
+            'line_1' => $client['address1'] ?? '',
+            'line_2' => $client['address2'] ?? '',
             'zip_code' => ($client['country'] ?? '') === 'BR'
-                ? preg_replace('/\D/', '', $client['postal_code'] ?? '') : ($client['postal_code'] ?? null),
-            'city' => $client['city'] ?? null,
-            'state' => $client['state'] ?? null,
-            'country' => $client['country'] ?? null,
-        ], fn ($value) => $value !== null && $value !== '');
+                ? preg_replace('/\D/', '', $client['postal_code'] ?? '') : ($client['postal_code'] ?? ''),
+            'city' => $client['city'] ?? '',
+            'state' => $client['state'] ?? '',
+            'country' => $client['country'] ?? '',
+        ]), fn ($value) => $value !== '');
 
-        // A country alone is not a billing address; never fill missing fields with fictitious values.
-        return isset($address['line_1']) ? $address : [];
+        foreach (['line_1', 'zip_code', 'city', 'state', 'country'] as $required) {
+            if (! isset($address[$required])) {
+                return [];
+            }
+        }
+
+        return $address;
     }
 
     public static function id(mixed $id, string $prefix): string
@@ -78,10 +83,10 @@ class Payload
     {
         $id = self::id($card['id'] ?? null, 'card');
         $brand = is_string($card['brand'] ?? null) ? strtolower($card['brand']) : '';
+        $brand = trim(substr(preg_replace('/[^a-z0-9 _-]/', '', $brand), 0, 30));
         $month = filter_var($card['exp_month'] ?? null, FILTER_VALIDATE_INT);
         $year = filter_var($card['exp_year'] ?? null, FILTER_VALIDATE_INT);
-        if (! in_array($brand, ['elo', 'mastercard', 'visa', 'amex', 'jcb', 'aura', 'hipercard', 'diners', 'unionpay', 'discover'], true)
-            || ! is_string($card['last_four_digits'] ?? null) || ! preg_match('/^\d{4}$/D', $card['last_four_digits'])
+        if (! is_string($card['last_four_digits'] ?? null) || ! preg_match('/^\d{4}$/D', $card['last_four_digits'])
             || $month < 1 || $month > 12 || $year === false || $year < 0 || $year > 9999) {
             throw new ApiException();
         }
@@ -90,7 +95,7 @@ class Payload
             'token' => $id,
             'payment_method_id' => GatewayType::CREDIT_CARD,
             'payment_meta' => (object) [
-                'brand' => $brand, 'last4' => $card['last_four_digits'],
+                'brand' => $brand === '' ? 'unknown' : $brand, 'last4' => $card['last_four_digits'],
                 'exp_month' => $month, 'exp_year' => $year < 100 ? 2000 + $year : $year,
                 'type' => GatewayType::CREDIT_CARD,
             ],

@@ -631,7 +631,7 @@ try {
   assert.equal((await payments(uncertainInvoice)).length, 0);
   console.log('PASS 007 D3: HTTP 503 persiste tentativa incerta; novo PaymentHash da mesma fatura não chama o stub');
 
-  await webhookTests({ api, apiToken, base, compose, stubControl, brazil, brl, pt, checkout, paymentFields, postPayment });
+  await webhookTests({ browser, api, apiToken, base, compose, stubControl, brazil, brl, pt, checkout, paymentFields, postPayment });
 
   await automaticTests({ api, compose, stubControl, brazil, brl, pt, checkout, paymentFields, postPayment, cvv });
 

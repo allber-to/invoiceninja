@@ -17,6 +17,7 @@ let lookupHidden = false;
 let refundMode = {};
 let chargeGetStatus = 0;
 let refunds = 0;
+let outgoing = 0;
 const refundResponses = new Map();
 const chargesWithoutOrder = new Set();
 http.createServer(async (req, res) => {
@@ -25,7 +26,8 @@ http.createServer(async (req, res) => {
     res.writeHead(status, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(body));
   };
-  if (url.pathname === '/__state') return send(200, { events, customers, cards, orders, refunds });
+  if (url.pathname === '/__state') return send(200, { events, customers, cards, orders, refunds, outgoing });
+  if (url.pathname === '/__outgoing') { outgoing++; return send(200); }
   if (url.pathname === '/__refund') { refundMode = Object.fromEntries(url.searchParams); return send(200); }
   if (url.pathname === '/__charge-get') { chargeGetStatus = Number(url.searchParams.get('status')); return send(200); }
   if (url.pathname === '/__charge') {

@@ -2,10 +2,10 @@
 
 namespace App\PaymentDrivers\Pagarme;
 
-use App\Exceptions\PaymentRefundFailed;
 use App\Models\Payment;
 use App\Models\PaymentHash;
 use App\PaymentDrivers\PagarmePaymentDriver;
+use Illuminate\Validation\ValidationException;
 
 class Refund
 {
@@ -84,12 +84,13 @@ class Refund
                 }
                 // Native RefundPayment persists after returning; block competing applications until then.
                 $hash->withData('pagarme_refund', array_replace($intent, ['confirmed' => true]));
+                app()->terminating(ApplicationDateResolver::install());
 
                 return ['success' => true, 'amount' => $cents / 100, 'transaction_reference' => $payment->transaction_reference];
-            });
+            }, waitSeconds: 5, throughRequest: true);
         } catch (\Throwable $exception) {
             $this->driver->logFailure('refund', (int) $exception->getCode());
-            throw new PaymentRefundFailed('Não foi possível confirmar o estorno na Pagar.me. Aguarde a confirmação antes de tentar novamente.');
+            throw ValidationException::withMessages(['invoices' => 'Não foi possível confirmar o estorno na Pagar.me. Aguarde a confirmação antes de tentar novamente.']);
         }
     }
 }

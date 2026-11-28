@@ -1,7 +1,13 @@
- Network allberto-pagarme-006_backend Creating
- Network allberto-pagarme-006_backend Created
+Story 009 — Fase A, correção R1 — 28/11/2026
+Base: bd6065aa6; branch: luizstay/feat-pagarme
+Comando: PLAYWRIGHT_MODULE=/Users/luizgustavoavila/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs python3 -I tests/Pagarme/run.py
+Saída integral abaixo, com espaços finais normalizados.
+Resultado: 130 grupos PASS; saída 0; duração 579,30 s (9min39s), medida com /usr/bin/time -p.
+
  Network allberto-pagarme-006_edge Creating
  Network allberto-pagarme-006_edge Created
+ Network allberto-pagarme-006_backend Creating
+ Network allberto-pagarme-006_backend Created
  Volume allberto-pagarme-006_redis_data Creating
  Volume allberto-pagarme-006_redis_data Created
  Volume allberto-pagarme-006_app_public Creating
@@ -10,9 +16,9 @@
  Volume allberto-pagarme-006_app_storage Created
  Volume allberto-pagarme-006_mysql_data Creating
  Volume allberto-pagarme-006_mysql_data Created
+ Container allberto-pagarme-006-redis-1 Creating
  Container allberto-pagarme-006-mysql-1 Creating
  Container allberto-pagarme-006-pagarme-stub-1 Creating
- Container allberto-pagarme-006-redis-1 Creating
  Container allberto-pagarme-006-mysql-1 Created
  Container allberto-pagarme-006-pagarme-stub-1 Created
  Container allberto-pagarme-006-redis-1 Created
@@ -20,31 +26,31 @@
  Container allberto-pagarme-006-app-1 Created
  Container allberto-pagarme-006-nginx-1 Creating
  Container allberto-pagarme-006-nginx-1 Created
- Container allberto-pagarme-006-redis-1 Starting
  Container allberto-pagarme-006-pagarme-stub-1 Starting
  Container allberto-pagarme-006-mysql-1 Starting
+ Container allberto-pagarme-006-redis-1 Starting
+ Container allberto-pagarme-006-pagarme-stub-1 Started
  Container allberto-pagarme-006-redis-1 Started
  Container allberto-pagarme-006-mysql-1 Started
- Container allberto-pagarme-006-mysql-1 Waiting
  Container allberto-pagarme-006-redis-1 Waiting
- Container allberto-pagarme-006-pagarme-stub-1 Started
- Container allberto-pagarme-006-redis-1 Healthy
+ Container allberto-pagarme-006-mysql-1 Waiting
  Container allberto-pagarme-006-mysql-1 Healthy
+ Container allberto-pagarme-006-redis-1 Healthy
  Container allberto-pagarme-006-app-1 Starting
  Container allberto-pagarme-006-app-1 Started
  Container allberto-pagarme-006-app-1 Waiting
  Container allberto-pagarme-006-app-1 Healthy
  Container allberto-pagarme-006-nginx-1 Starting
  Container allberto-pagarme-006-nginx-1 Started
- Container allberto-pagarme-006-pagarme-stub-1 Waiting
  Container allberto-pagarme-006-nginx-1 Waiting
+ Container allberto-pagarme-006-pagarme-stub-1 Waiting
  Container allberto-pagarme-006-mysql-1 Waiting
  Container allberto-pagarme-006-redis-1 Waiting
  Container allberto-pagarme-006-app-1 Waiting
- Container allberto-pagarme-006-nginx-1 Healthy
- Container allberto-pagarme-006-redis-1 Healthy
  Container allberto-pagarme-006-pagarme-stub-1 Healthy
  Container allberto-pagarme-006-mysql-1 Healthy
+ Container allberto-pagarme-006-nginx-1 Healthy
+ Container allberto-pagarme-006-redis-1 Healthy
  Container allberto-pagarme-006-app-1 Healthy
 
    INFO  Nothing to migrate.
@@ -57,6 +63,7 @@ No syntax errors detected in app/Console/Commands/PagarmeEnsureGateway.php
 No syntax errors detected in app/Models/Gateway.php
 No syntax errors detected in app/PaymentDrivers/Pagarme/ApiClient.php
 No syntax errors detected in app/PaymentDrivers/Pagarme/ApiException.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/ApplicationDateResolver.php
 No syntax errors detected in app/PaymentDrivers/Pagarme/CreditCard.php
 No syntax errors detected in app/PaymentDrivers/Pagarme/DeclineReason.php
 No syntax errors detected in app/PaymentDrivers/Pagarme/GatewayRegistration.php
@@ -77,10 +84,11 @@ No syntax errors detected in resources/views/portal/ninja2020/gateways/pagarme/p
 No syntax errors detected in resources/views/portal/ninja2020/gateways/pagarme/pay_script.blade.php
 No syntax errors detected in resources/views/portal/ninja2020/gateways/pagarme/payment.blade.php
 No syntax errors detected in tests/Pagarme/automatic.php
+No syntax errors detected in tests/Pagarme/http.php
 No syntax errors detected in tests/Pagarme/integration.php
 No syntax errors detected in tests/Pagarme/pure.php
 No syntax errors detected in tests/Pagarme/webhook.php
-PASS php -l: 27 arquivos
+PASS php -l: 29 arquivos
 PASS getMethods: cartão, refund, token_billing e eventos
 PASS documento, fallback e cliente: endereço só completo, número/complemento preservados quando presentes
 PASS bandeiras abertas saneadas (30 caracteres/unknown); id, final e validade inválidos rejeitados
@@ -98,6 +106,8 @@ PASS migração aplicada, reexecutada duas vezes, cache invalidado e credenciais
 PASS trava Redis por fatura: exclusão, liberação após erro e isolamento de empresa
 PASS 008 rodada 3 trava: reentrância pelo dono, isolamento entre Fibers, lease perdido bloqueado e liberação só pelo dono externo
 PASS 009A trava: todas as faturas protegidas, IDs repetidos aceitos sem deadlock, liberação conjunta e lista vazia rejeitada
+PASS 009A R1 ciclo da trava: todas as faturas continuam presas após o driver, término libera todas; falha de aquisição libera só as próprias travas
+PASS 009A R1 data contábil: data original evita fábrica timestamp; meia-noite legada, virada de dia, UTC, horário de verão e ausência preservados
 PASS CSRF: GET/HEAD confirm=405, POST sem CSRF rejeitado (302/mensagem nativa) e token só na query ignorado; zero chamadas ao stub/tokens criados
 PASS cadastro pelo portal: script oficial, somente token ao backend; card_id/customer_id/meta e exibição
 PASS segundo cartão reutiliza customer_id e se torna o único padrão
@@ -135,11 +145,17 @@ PASS 009A C3: aprovação conclui PENDING uma vez; reprovação/falha/cancelamen
 PASS 009A C2/C7: captura após desconexão sem Payment recuperada pela metadata; webhooks concorrentes e replay produzem um Payment, saldo zero e nenhum novo POST de cobrança
 PASS 009A C7: valor menor/maior e moeda divergente não aplicam e geram alerta 4; tentativa incompatível e cliente remoto diferente também bloqueiam
 PASS 009A C4/C6: painel estorna parcial e restante total por DELETE; webhook do mesmo estorno não altera valor, saldo ou contador e não gera alerta externo
-PASS 009A C4 erro: HTTP 422/503 e resposta sem confirmação lançam exceção nativa; pagamento e fatura permanecem sem estorno
+PASS 009A C4 erro: HTTP 422/503 e resposta sem confirmação respondem 422 com mensagem segura no campo invoices do React; pagamento e fatura permanecem sem estorno
 PASS 009A C5: timeout real de 20 s consulta GET; só confirma com canceled_amount correto; sem confirmação não aplica e repetição usa a mesma Idempotency-Key
 PASS 009A C6: estorno externo parcial/total e ambos os eventos de chargeback refletem apenas o delta via refundPayment/via_webhook e geram alerta 5 sem duplicação
 PASS 009A concorrência: webhook e outro estorno bloqueados entre confirmação remota e gravação nativa; depois da gravação, replay sem dupla contagem
 PASS 009A estorno incerto: devolução externa intermediária não autoriza nova chave para o mesmo total; nenhuma segunda chamada DELETE e aplicação apenas do delta confirmado
+PASS 009A R1 alerta 5: intenção do painel confirmada só por webhook não é externa; delta além do alvo gera alerta
+PASS 009A R1 concorrência painel × painel: Payments 50+50; pausa após retorno do driver; estornos 10+20, saldo 30, pago 70, cliente e aplicações consistentes
+PASS 009A R1 concorrência painel × webhook: Payments 50+50; pausa após retorno do driver; estornos 10+20, saldo 30, pago 70, cliente e aplicações consistentes
+PASS 009A R1 React/Playwright: tela real de reembolso, recusa no stub, erro visível 422, sem reload/logout, token preservado e consulta autenticada 200
+PASS 009A R1 PENDING HTTP sem evento prévio: ArgumentCountError injetado após exclusão nativa reverte tudo e responde 503; zero avisos antes do commit; reentrega conclui e replay não repete
+PASS 009A R1 PENDING HTTP com evento prévio: ArgumentCountError injetado após exclusão nativa reverte tudo e responde 503; zero avisos antes do commit; reentrega conclui e replay não repete
 PASS 008 pré-condições: créditos e pagamentos não aplicados desligados; flag de recorrência false; dois cartões, um padrão
 PASS 008 C1: SendRecurring emite Enviada; AutoBillCron → AutoBill cobra no cartão padrão sem CVV; paga; segundo cron não cobra
 PASS 008 C2: POST /api/v1/invoices/bulk action=auto_bill; Payment COMPLETED, fatura paga e log 9001, sem CVV
@@ -201,8 +217,8 @@ PASS busca em todas as tabelas e logs: PAN=0, CVV=0, segredo em texto=0, corpo b
 PASS logs de falha tipo 9001 e referência remota persistente
 PASS busca em logs dos containers e respostas do portal: PAN=0, CVV=0, segredo=0
 PASS integração real local; 14 tokenizações interceptadas, zero chamadas à API externa
- Container allberto-pagarme-006-pagarme-stub-1 Stopping
  Container allberto-pagarme-006-nginx-1 Stopping
+ Container allberto-pagarme-006-pagarme-stub-1 Stopping
  Container allberto-pagarme-006-nginx-1 Stopped
  Container allberto-pagarme-006-nginx-1 Removing
  Container allberto-pagarme-006-nginx-1 Removed
@@ -213,24 +229,190 @@ PASS integração real local; 14 tokenizações interceptadas, zero chamadas à 
  Container allberto-pagarme-006-app-1 Stopped
  Container allberto-pagarme-006-app-1 Removing
  Container allberto-pagarme-006-app-1 Removed
- Container allberto-pagarme-006-redis-1 Stopping
  Container allberto-pagarme-006-mysql-1 Stopping
+ Container allberto-pagarme-006-redis-1 Stopping
  Container allberto-pagarme-006-redis-1 Stopped
  Container allberto-pagarme-006-redis-1 Removing
  Container allberto-pagarme-006-redis-1 Removed
  Container allberto-pagarme-006-mysql-1 Stopped
  Container allberto-pagarme-006-mysql-1 Removing
  Container allberto-pagarme-006-mysql-1 Removed
+ Volume allberto-pagarme-006_mysql_data Removing
+ Volume allberto-pagarme-006_app_storage Removing
  Network allberto-pagarme-006_edge Removing
  Network allberto-pagarme-006_backend Removing
- Volume allberto-pagarme-006_app_public Removing
- Volume allberto-pagarme-006_mysql_data Removing
  Volume allberto-pagarme-006_redis_data Removing
- Volume allberto-pagarme-006_app_storage Removing
- Volume allberto-pagarme-006_redis_data Removed
- Volume allberto-pagarme-006_app_public Removed
+ Volume allberto-pagarme-006_app_public Removing
  Volume allberto-pagarme-006_app_storage Removed
  Volume allberto-pagarme-006_mysql_data Removed
- Network allberto-pagarme-006_edge Removed
+ Volume allberto-pagarme-006_redis_data Removed
+ Volume allberto-pagarme-006_app_public Removed
  Network allberto-pagarme-006_backend Removed
+ Network allberto-pagarme-006_edge Removed
 PASS limpeza: containers e volumes exclusivos da story removidos
+real 579.30
+user 109.06
+sys 50.64
+
+DIAGNÓSTICO LOCAL R1 — ArgumentCountError real, sem argumentos de requisição
+Imagem: invoiceninja/invoiceninja-debian@sha256:05efd0913eb0d72d0246ec96d6cb6adf5ac3d3e59b9b91514b9f64b892f21c92
+PHP 8.5.12; Carbon 3.14.2; aarch64; public/index.php original.
+Reprodução na suíte antes do contorno: HTTP 503, exception_file=Creator.php, exception_line=587.
+{
+  "message": "Too few arguments to function Carbon\\CarbonImmutable::rawCreateFromFormat(), 2 passed in /var/www/html/vendor/nesbot/carbon/src/Carbon/Traits/Timestamp.php on line 52 and at least 2 expected",
+  "frames": [
+    {
+      "file": "/var/www/html/vendor/nesbot/carbon/src/Carbon/Traits/Timestamp.php",
+      "line": 52,
+      "function": "rawCreateFromFormat",
+      "class": "Carbon\\CarbonImmutable"
+    },
+    {
+      "file": "/var/www/html/app/Services/Payment/PaymentApplicationDateResolver.php",
+      "line": 37,
+      "function": "createFromTimestampUTC",
+      "class": "Carbon\\CarbonImmutable"
+    },
+    {
+      "file": "/var/www/html/app/Services/Payment/PaymentApplicationDateResolver.php",
+      "line": 27,
+      "function": "resolveTimestamp",
+      "class": "App\\Services\\Payment\\PaymentApplicationDateResolver"
+    },
+    {
+      "file": "/var/www/html/app/Listeners/Invoice/InvoiceTransactionEventEntryCash.php",
+      "line": 568,
+      "function": "resolve",
+      "class": "App\\Services\\Payment\\PaymentApplicationDateResolver"
+    },
+    {
+      "file": "/var/www/html/app/Listeners/Invoice/InvoiceTransactionEventEntryCash.php",
+      "line": 86,
+      "function": "paymentableDate",
+      "class": "App\\Listeners\\Invoice\\InvoiceTransactionEventEntryCash"
+    },
+    {
+      "file": "/var/www/html/app/Listeners/Invoice/InvoiceTransactionEventEntryCash.php",
+      "line": 69,
+      "function": "__callStatic",
+      "class": "Illuminate\\Support\\Facades\\Facade"
+    },
+    {
+      "file": "/var/www/html/app/Services/Payment/DeletePaymentV2.php",
+      "line": 336,
+      "function": "runForPaymentable",
+      "class": "App\\Listeners\\Invoice\\InvoiceTransactionEventEntryCash"
+    },
+    {
+      "file": "/var/www/html/app/Services/Payment/DeletePaymentV2.php",
+      "line": 327,
+      "function": "each",
+      "class": "Illuminate\\Support\\Collection"
+    },
+    {
+      "file": "/var/www/html/app/Services/Payment/DeletePaymentV2.php",
+      "line": 158,
+      "function": "captureTaxEventSnapshots",
+      "class": "App\\Services\\Payment\\DeletePaymentV2"
+    },
+    {
+      "file": "/var/www/html/app/Services/Payment/DeletePaymentV2.php",
+      "line": 57,
+      "function": "adjustInvoices",
+      "class": "App\\Services\\Payment\\DeletePaymentV2"
+    },
+    {
+      "file": "/var/www/html/app/Services/Payment/DeletePaymentV2.php",
+      "line": 51,
+      "function": "transaction",
+      "class": "Illuminate\\Database\\Connection"
+    }
+  ]
+}
+Controle HTTP antes do contorno
+{
+  "jit": {
+    "enabled": true,
+    "on": true,
+    "kind": 5,
+    "opt_level": 4,
+    "opt_flags": 6,
+    "buffer_size": 67108848,
+    "buffer_free": 65848960
+  },
+  "locale": "en",
+  "required": 2,
+  "timestamp": {
+    "type": "ArgumentCountError",
+    "message": "Too few arguments to function Carbon\\CarbonImmutable::rawCreateFromFormat(), 2 passed in /var/www/html/vendor/nesbot/carbon/src/Carbon/Traits/Timestamp.php on line 52 and at least 2 expected"
+  },
+  "raw": "2026-11-28",
+  "direct_2": {
+    "type": "ArgumentCountError",
+    "message": "Too few arguments to function Carbon\\CarbonImmutable::rawCreateFromFormat(), 2 passed in /var/www/html/public/009-runtime-2.php on line 10 and at least 2 expected"
+  },
+  "direct_3": {
+    "type": "ArgumentCountError",
+    "message": "Too few arguments to function Carbon\\CarbonImmutable::rawCreateFromFormat(), 3 passed in /var/www/html/public/009-runtime-2.php on line 10 and at least 2 expected"
+  }
+}
+Controle CLI na mesma imagem
+{
+  "jit": {
+    "enabled": true,
+    "on": true,
+    "kind": 5,
+    "opt_level": 4,
+    "opt_flags": 6,
+    "buffer_size": 67108848,
+    "buffer_free": 66876468
+  },
+  "locale": "en",
+  "required": 2,
+  "timestamp": "2026-11-28",
+  "raw": "2026-11-28",
+  "direct_2": "2026-11-28",
+  "direct_3": "2026-11-28"
+}
+Controle HTTP após contorno, mesmo FPM sem reinício
+{
+  "jit": {
+    "enabled": true,
+    "on": true,
+    "kind": 5,
+    "opt_level": 4,
+    "opt_flags": 6,
+    "buffer_size": 67108848,
+    "buffer_free": 65848856
+  },
+  "locale": "en",
+  "required": 2,
+  "timestamp": {
+    "type": "ArgumentCountError",
+    "message": "Too few arguments to function Carbon\\CarbonImmutable::rawCreateFromFormat(), 2 passed in /var/www/html/vendor/nesbot/carbon/src/Carbon/Traits/Timestamp.php on line 52 and at least 2 expected"
+  },
+  "raw": "2026-11-28",
+  "direct_2": {
+    "type": "ArgumentCountError",
+    "message": "Too few arguments to function Carbon\\CarbonImmutable::rawCreateFromFormat(), 2 passed in /var/www/html/public/009-runtime-2.php on line 10 and at least 2 expected"
+  },
+  "direct_3": {
+    "type": "ArgumentCountError",
+    "message": "Too few arguments to function Carbon\\CarbonImmutable::rawCreateFromFormat(), 3 passed in /var/www/html/public/009-runtime-2.php on line 10 and at least 2 expected"
+  }
+}
+Reentrega real antes do contorno (duas requisições, JIT tracing):
+{"jit":"tracing","status":503,"balance":0,"payment":1,"deleted":false,"events":0,"applications":[{"amount":"123.4500","refunded":"0.0000"}]}
+{"jit":"tracing","status":503,"balance":0,"payment":1,"deleted":false,"events":0,"applications":[{"amount":"123.4500","refunded":"0.0000"}]}
+Reentrega real após contorno + replay, mesmo pagamento e FPM; somente Webhook.php invalidado no OPcache:
+{"jit":"tracing","status":200,"balance":123.45,"payment":3,"deleted":true,"events":2,"applications":[]}
+{"jit":"tracing","status":200,"balance":123.45,"payment":3,"deleted":true,"events":2,"applications":[]}
+Nenhuma chave, PAN, CVV, argumento da pilha ou corpo de requisição incluído. Diagnóstico temporário removido do driver antes da suíte final.
+
+Estorno nativo no runtime afetado, mesma forma de request do React:
+Antes de estender o contorno ao estorno: {"status":500,"balance":0,"refunded":0}
+Painel com contorno: {"status":200,"balance":10,"refunded":10}
+Webhook com contorno: {"status":200,"balance":10,"refunded":10}
+Controle HTTP depois do estorno, fábrica numérica ainda falha:
+{"jit":{"enabled":true,"on":false,"kind":5,"opt_level":4,"opt_flags":6,"buffer_size":67108848,"buffer_free":65848552},"locale":"en","required":2,"timestamp":{"type":"ArgumentCountError","message":"Too few arguments to function Carbon\\CarbonImmutable::rawCreateFromFormat(), 2 passed in \/var\/www\/html\/vendor\/nesbot\/carbon\/src\/Carbon\/Traits\/Timestamp.php on line 52 and at least 2 expected"},"raw":"2026-11-28","direct_2":{"type":"ArgumentCountError","message":"Too few arguments to function Carbon\\CarbonImmutable::rawCreateFromFormat(), 2 passed in \/var\/www\/html\/public\/009-runtime-2.php on line 10 and at least 2 expected"},"direct_3":{"type":"ArgumentCountError","message":"Too few arguments to function Carbon\\CarbonImmutable::rawCreateFromFormat(), 3 passed in \/var\/www\/html\/public\/009-runtime-2.php on line 10 and at least 2 expected"}}
+100 reversões HTTP adicionais: 50 sem evento prévio, 50 com evento; 100 respostas 200 e saldo 100 em cada fatura de teste.

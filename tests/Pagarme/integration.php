@@ -156,6 +156,48 @@ if ($mode === 'checks') {
     } catch (InvalidArgumentException) {
     }
     echo "PASS 009A trava: todas as faturas protegidas, IDs repetidos aceitos sem deadlock, liberação conjunta e lista vazia rejeitada\n";
+    InvoiceLock::runMany(1, [8, 9], fn () => true, throughRequest: true);
+    foreach ([8, 9] as $id) {
+        verify(! Cache::store('redis')->lock("pagarme:invoice:1:{$id}", 120)->get(), 'Driver return released invoice lock');
+    }
+    $app->terminate();
+    verify(InvoiceLock::runMany(1, [8, 9], fn () => true), 'Termination did not release all invoices');
+    $busy = Cache::store('redis')->lock('pagarme:invoice:1:9', 120);
+    verify($busy->get(), 'Cannot prepare contention');
+    try {
+        InvoiceLock::runMany(1, [8, 9], fn () => throw new RuntimeException('Contended operation ran'), waitSeconds: 5, throughRequest: true);
+        throw new RuntimeException('Contended invoice accepted');
+    } catch (LockTimeoutException) {
+        verify(InvoiceLock::run(1, 8, fn () => true, 0), 'First invoice leaked after later contention');
+        verify($busy->isOwnedByCurrentProcess(), 'Released another execution owner');
+    } finally {
+        $busy->release();
+    }
+    echo "PASS 009A R1 ciclo da trava: todas as faturas continuam presas após o driver, término libera todas; falha de aquisição libera só as próprias travas\n";
+    $resolver = new App\PaymentDrivers\Pagarme\ApplicationDateResolver();
+    foreach ([
+        ['2026-11-29 00:00:00', 'America/Sao_Paulo', '2026-11-29'],
+        ['2026-11-29 00:40:00', 'America/Sao_Paulo', '2026-11-28'],
+        ['2026-11-29 03:40:00', 'America/Sao_Paulo', '2026-11-29'],
+        ['2026-11-29 00:40:00', 'UTC', '2026-11-29'],
+        ['2026-11-29 23:40:00', 'Asia/Tokyo', '2026-11-30'],
+        ['2018-11-04 02:30:00', 'America/Sao_Paulo', '2018-11-03'],
+        ['2018-11-04 03:30:00', 'America/Sao_Paulo', '2018-11-04'],
+        [null, 'America/Sao_Paulo', null],
+    ] as [$date, $timezone, $expected]) {
+        $pivot = new App\Models\Paymentable();
+        $pivot->setRawAttributes(['created_at' => $date], true);
+        verify($resolver->resolve($pivot, $timezone) === $expected, 'Application business date changed');
+    }
+    verify($resolver->resolve(null, 'UTC') === null, 'Missing application date changed');
+    $original = app(App\Services\Payment\PaymentApplicationDateResolver::class);
+    app()->instance(App\Services\Payment\PaymentApplicationDateResolver::class, $original);
+    $restore = App\PaymentDrivers\Pagarme\ApplicationDateResolver::install();
+    verify(app(App\Services\Payment\PaymentApplicationDateResolver::class) instanceof App\PaymentDrivers\Pagarme\ApplicationDateResolver, 'Stored date resolver not installed');
+    app()->terminating($restore);
+    app()->terminate();
+    verify(app(App\Services\Payment\PaymentApplicationDateResolver::class) === $original, 'Native date resolver not restored');
+    echo "PASS 009A R1 data contábil: data original evita fábrica timestamp; meia-noite legada, virada de dia, UTC, horário de verão e ausência preservados\n";
     exit;
 }
 

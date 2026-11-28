@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { refundBrowserTest } from './refund-browser.mjs';
 import { execFileSync } from 'node:child_process';
 
-export async function webhookTests({ api, apiToken, base, compose, stubControl, brazil, brl, pt, checkout, paymentFields, postPayment }) {
+export async function webhookTests({ browser, api, apiToken, base, compose, stubControl, brazil, brl, pt, checkout, paymentFields, postPayment }) {
   const php = input => JSON.parse(execFileSync('docker', [...compose.slice(1), 'exec', '-T', 'app', 'php', 'tests/Pagarme/webhook.php'], {
     input: JSON.stringify(input), encoding: 'utf8',
   }));
@@ -12,7 +13,7 @@ export async function webhookTests({ api, apiToken, base, compose, stubControl, 
     settings: { currency_id: String(brl.id), language_id: String(pt.id), client_online_payment_notification: false,
       auto_bill: 'off', use_credits_payment: 'off', use_unapplied_payment: 'off' },
   })).data;
-  const state = invoice => php({ invoice: invoice.id });
+  const state = invoice => php({ invoice: invoice.id, hash: invoice.hash });
   const remote = (invoice, fields) => stubControl('/__charge?' + new URLSearchParams({ id: invoice.charge, ...fields }));
   const events = async () => (await stubControl('/__state')).events;
   const create = async (mode = {}) => {
@@ -26,26 +27,32 @@ export async function webhookTests({ api, apiToken, base, compose, stubControl, 
     invoice.charge = `ch_Stub${count}`; invoice.order = `or_Stub${count}`;
     return invoice;
   };
-  const post = async (path, body, auth = false) => {
+  const post = async (path, body, auth = false, instrument = false) => {
     const response = await fetch(base + path, { method: 'POST', signal: AbortSignal.timeout(30000),
-      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-React': 'true', ...(auth ? { 'X-Api-Token': apiToken } : {}) },
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-React': 'true', ...(auth ? { 'X-Api-Token': apiToken } : {}), ...(instrument ? { 'X-Pagarme-Test': '1' } : {}) },
       body: JSON.stringify(body) });
     const text = await response.text();
     assert(!text.includes('RAW_WEBHOOK_009A') && !text.includes('Untrusted refund failure'));
     return { status: response.status, text };
   };
-  const webhook = async (invoice, type = 'charge.paid', extra = {}) => {
+  const webhook = async (invoice, type = 'charge.paid', extra = {}, instrument = false) => {
     const local = state(invoice);
     const data = type === 'chargeback.received' ? { charge_id: invoice.charge }
       : { id: type.startsWith('order.') ? invoice.order : invoice.charge };
     return post(`/payment_webhook/${local.company_key}/${local.gateway_id}`, {
       type, data: { ...data, amount: 1, status: 'paid', currency: 'USD', marker: 'RAW_WEBHOOK_009A', ...extra },
-    });
+    }, false, instrument);
   };
-  const refund = (invoice, amount) => post('/api/v1/payments/refund', {
-    id: state(invoice).payment.id, amount, invoices: [{ invoice_id: invoice.id, amount }],
-    date: new Date().toISOString().slice(0, 10), gateway_refund: true, email_receipt: false,
-  }, true);
+  // Exact URL/body shape submitted by React Refund.tsx.
+  const refund = (invoice, amount, instrument = false) => post('/api/v1/payments/refund?&email_receipt=false&gateway_refund=true', {
+    id: state(invoice).payment.id, invoices: [{ invoice_id: invoice.id, amount, id: '' }],
+    date: new Date().toISOString().slice(0, 10),
+  }, true, instrument);
+  const safeError = result => {
+    assert.equal(result.status, 422);
+    const message = 'Não foi possível confirmar o estorno na Pagar.me. Aguarde a confirmação antes de tentar novamente.';
+    assert.deepEqual(JSON.parse(result.text), { message: 'The given data was invalid.', errors: { invoices: [message] } });
+  };
 
   const pending = await create({ status: 'pending' });
   assert.equal(state(pending).payment.status, 1);
@@ -143,20 +150,21 @@ export async function webhookTests({ api, apiToken, base, compose, stubControl, 
   for (const mode of [{ status: 422 }, { status: 503 }, { unconfirmed: 1 }]) {
     const invoice = await create();
     await stubControl('/__refund?' + new URLSearchParams(mode));
-    assert.equal((await refund(invoice, 10)).status, 401);
+    safeError(await refund(invoice, 10));
     local = state(invoice); assert.equal(local.payment.refunded, 0); assert.equal(local.payment.status, 4); assert.equal(local.balance, 0);
     if (mode.status === 422) {
       assert.equal((await refund(invoice, 15)).status, 200);
       assert.equal(state(invoice).payment.refunded, 15);
     }
   }
-  console.log('PASS 009A C4 erro: HTTP 422/503 e resposta sem confirmação lançam exceção nativa; pagamento e fatura permanecem sem estorno');
+  console.log('PASS 009A C4 erro: HTTP 422/503 e resposta sem confirmação respondem 422 com mensagem segura no campo invoices do React; pagamento e fatura permanecem sem estorno');
 
   for (const unconfirmed of [false, true]) {
     const invoice = await create();
     await stubControl('/__refund?timeout=1' + (unconfirmed ? '&unconfirmed=1' : ''));
     before = (await events()).length;
-    assert.equal((await refund(invoice, 10)).status, unconfirmed ? 401 : 200);
+    const result = await refund(invoice, 10);
+    if (unconfirmed) safeError(result); else assert.equal(result.status, 200);
     let calls = (await events()).slice(before);
     assert.deepEqual(calls.map(call => call.method), ['GET', 'DELETE', 'GET']);
     assert.equal(state(invoice).payment.refunded, unconfirmed ? 0 : 10);
@@ -198,7 +206,7 @@ export async function webhookTests({ api, apiToken, base, compose, stubControl, 
   const gap = await create();
   php({ action: 'refund-gap', invoice: gap.id });
   assert.equal((await webhook(gap, 'charge.refunded')).status, 503);
-  assert.equal((await refund(gap, 10)).status, 401);
+  assert.equal((await refund(gap, 10)).status, 422);
   assert.equal(state(gap).payment.refunded, 0);
   php({ action: 'finish-gap', invoice: gap.id });
   assert.equal((await webhook(gap, 'charge.refunded')).status, 200);
@@ -207,15 +215,102 @@ export async function webhookTests({ api, apiToken, base, compose, stubControl, 
 
   const changed = await create();
   await stubControl('/__refund?unconfirmed=1');
-  assert.equal((await refund(changed, 10)).status, 401);
+  assert.equal((await refund(changed, 10)).status, 422);
   await remote(changed, { canceled_amount: 500 });
   assert.equal((await webhook(changed, 'charge.refunded')).status, 200);
   assert.equal(state(changed).payment.refunded, 5);
+  assert.equal(state(changed).logs.filter(log => log.operation === 'external_refund_or_chargeback').length, 1);
   before = (await events()).length;
-  assert.equal((await refund(changed, 5)).status, 401);
+  assert.equal((await refund(changed, 5)).status, 422);
   assert.equal((await events()).length, before);
   await remote(changed, { canceled_amount: 1000 });
   assert.equal((await webhook(changed, 'charge.refunded')).status, 200);
   assert.equal(state(changed).payment.refunded, 10); assert.equal(state(changed).balance, 10);
+  assert.equal(state(changed).logs.filter(log => log.operation === 'external_refund_or_chargeback').length, 1);
   console.log('PASS 009A estorno incerto: devolução externa intermediária não autoriza nova chave para o mesmo total; nenhuma segunda chamada DELETE e aplicação apenas do delta confirmado');
+
+  const confirmedLater = await create();
+  await stubControl('/__refund?unconfirmed=1');
+  safeError(await refund(confirmedLater, 10));
+  await remote(confirmedLater, { canceled_amount: 1000 });
+  assert.equal((await webhook(confirmedLater, 'charge.refunded')).status, 200);
+  local = state(confirmedLater);
+  assert.equal(local.balance, 10); assert.equal(local.payment.refunded, 10);
+  assert(!local.logs.some(log => log.operation === 'external_refund_or_chargeback'));
+  await remote(confirmedLater, { canceled_amount: 1500 });
+  assert.equal((await webhook(confirmedLater, 'charge.refunded')).status, 200);
+  assert.equal(state(confirmedLater).logs.filter(log => log.operation === 'external_refund_or_chargeback').length, 1);
+  console.log('PASS 009A R1 alerta 5: intenção do painel confirmada só por webhook não é externa; delta além do alvo gera alerta');
+
+  for (const competitor of ['panel', 'webhook']) {
+    const invoice = (await api('invoices?mark_sent=true', 'POST', {
+      client_id: client.id, line_items: [{ product_key: 'Concorrência 009A', cost: 100, quantity: 1 }],
+    })).data;
+    const firstState = php({ action: 'seed', invoice: invoice.id, amount: 50 });
+    const first = { ...invoice, hash: firstState.hash, charge: firstState.payment.reference };
+    const secondState = php({ action: 'seed', invoice: invoice.id, amount: 50 });
+    const second = { ...invoice, hash: secondState.hash, charge: secondState.payment.reference };
+    const initial = state(first);
+    assert.equal(initial.balance, 0); assert.equal(initial.paid_to_date, 100);
+    php({ action: 'pause', invoice: first.id, hash: first.hash });
+    const pendingRefund = refund(first, 10, true);
+    for (let i = 0; i < 40 && !state(first).paused; i++) await new Promise(resolve => setTimeout(resolve, 100));
+    assert(state(first).paused, 'Native accounting did not reach the post-driver barrier');
+    let pendingCompetitor;
+    const callsBefore = (await events()).length;
+    if (competitor === 'panel') {
+      let finished = false;
+      pendingCompetitor = refund(second, 20).then(result => { finished = true; return result; });
+      await new Promise(resolve => setTimeout(resolve, 400));
+      assert.equal(finished, false);
+    } else {
+      await remote(second, { canceled_amount: 2000 });
+      assert.equal((await webhook(second, 'charge.refunded')).status, 503);
+    }
+    assert.equal((await events()).length, callsBefore, 'Competing operation escaped the invoice lock');
+    assert.equal(state(second).payment.refunded, 0);
+    php({ action: 'release', invoice: first.id, hash: first.hash });
+    assert.equal((await pendingRefund).status, 200);
+    assert.equal((await (pendingCompetitor || webhook(second, 'charge.refunded'))).status, 200);
+    local = state(first);
+    assert.equal(local.balance, 30); assert.equal(local.paid_to_date, 70);
+    assert.equal(local.client_balance, initial.client_balance + 30);
+    assert.equal(local.client_paid, initial.client_paid - 30);
+    assert.equal(local.payment.refunded, 10); assert.equal(state(second).payment.refunded, 20);
+    assert.equal(local.applications.reduce((sum, item) => sum + Number(item.refunded), 0), 30);
+    assert.equal(local.applications.reduce((sum, item) => sum + Number(item.amount), 0), 100);
+    console.log(`PASS 009A R1 concorrência painel × ${competitor === 'panel' ? 'painel' : 'webhook'}: Payments 50+50; pausa após retorno do driver; estornos 10+20, saldo 30, pago 70, cliente e aplicações consistentes`);
+  }
+
+  const reactInvoice = await create();
+  await refundBrowserTest({ browser, apiToken, base, invoice: reactInvoice, payment: state(reactInvoice).payment, stubControl });
+  assert.equal(state(reactInvoice).balance, 0); assert.equal(state(reactInvoice).payment.refunded, 0);
+
+  for (const priorEvent of [false, true]) {
+    const invoice = await create({ status: 'processing' });
+    php({ action: priorEvent ? 'cash-event' : 'remove-cash-event', invoice: invoice.id });
+    const initial = state(invoice);
+    assert.equal(initial.cash_events, priorEvent ? 1 : 0);
+    if (!priorEvent) php({ action: 'subscribe', invoice: invoice.id });
+    php({ action: 'rollback', invoice: invoice.id });
+    await remote(invoice, { status: 'failed' });
+    const outgoing = (await stubControl('/__state')).outgoing;
+    assert.equal((await webhook(invoice, 'charge.antifraud_reproved', {}, true)).status, 503);
+    const rolledBack = state(invoice);
+    assert(rolledBack.failures.some(failure => failure.exception_type === 'ArgumentCountError' && failure.exception_file === 'http.php'));
+    for (const field of ['balance', 'paid_to_date', 'client_balance', 'client_paid', 'payment', 'applications', 'cash_events', 'auto_bill']) {
+      assert.deepEqual(rolledBack[field], initial[field], 'Rollback failed for ' + field);
+    }
+    assert.equal((await stubControl('/__state')).outgoing, outgoing, 'Notification escaped rollback');
+    assert.equal((await webhook(invoice, 'charge.antifraud_reproved', {}, true)).status, 200, JSON.stringify(state(invoice).failures));
+    local = state(invoice);
+    assert.equal(local.balance, 123.45); assert.equal(local.payment.status, 3); assert(local.payment.deleted);
+    assert.equal(local.auto_bill, false);
+    assert(local.outgoing_levels.length > 0 && local.outgoing_levels.every(level => level === 0));
+    const delivered = (await stubControl('/__state')).outgoing;
+    assert(delivered > outgoing);
+    assert.equal((await webhook(invoice, 'charge.antifraud_reproved', {}, true)).status, 200);
+    assert.equal((await stubControl('/__state')).outgoing, delivered);
+    console.log(`PASS 009A R1 PENDING HTTP ${priorEvent ? 'com' : 'sem'} evento prévio: ArgumentCountError injetado após exclusão nativa reverte tudo e responde 503; zero avisos antes do commit; reentrega conclui e replay não repete`);
+  }
 }

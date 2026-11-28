@@ -45,7 +45,12 @@ class Webhook
                 }
                 $id = Payload::id($order['charges'][0]['id'] ?? null, 'ch');
             }
-            $this->process($id);
+            $restore = ApplicationDateResolver::install();
+            try {
+                $this->process($id);
+            } finally {
+                $restore();
+            }
         } catch (\Throwable $exception) {
             $this->driver->logFailure('webhook', (int) $exception->getCode(), $exception);
             return response()->json([], $exception instanceof ApiException && $exception->getCode() === 404 ? 200 : 503);
@@ -203,12 +208,15 @@ class Webhook
                 $this->driver->alert('webhook_refund_allocation_mismatch', $payment, $hash);
                 return;
             }
-            DB::transaction(function () use ($payment, $allocations, $total, $local, $hash) {
+            DB::transaction(function () use ($payment, $allocations, $total, $local, $hash, $intent, $status) {
                 $payment->service()->refundPayment([
                     'amount' => ($total - $local) / 100, 'invoices' => $allocations, 'date' => now()->toDateString(),
                     'gateway_refund' => false, 'via_webhook' => true, 'email_receipt' => false,
                 ]);
-                $this->driver->alert('external_refund_or_chargeback', $payment, $hash);
+                if ($status === 'chargedback' || ! isset($intent['before'], $intent['target'])
+                    || $local < $intent['before'] || $total !== $intent['target']) {
+                    $this->driver->alert('external_refund_or_chargeback', $payment, $hash);
+                }
             });
         });
     }

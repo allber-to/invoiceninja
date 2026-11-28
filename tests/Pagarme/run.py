@@ -35,6 +35,12 @@ with tempfile.TemporaryDirectory(prefix='allberto-006-') as temporary:
                'config/pagarme.php', 'database/migrations/2026_11_28_000006_add_pagarme_gateway.php',
                'tests/Pagarme']
     volumes = [f'{ROOT / path}:/var/www/html/{path}:ro' for path in overlay]
+    nginx = temp / 'laravel.conf'
+    nginx.write_text('map $http_x_pagarme_test $pagarme_script {\n'
+                     '    default $realpath_root$fastcgi_script_name;\n'
+                     '    1 /var/www/html/tests/Pagarme/http.php;\n}\n'
+                     + (DOCS / 'local-backend/nginx/laravel.conf').read_text().replace(
+                         '$realpath_root$fastcgi_script_name', '$pagarme_script'))
     override = temp / 'overlay.yml'
     override.write_text(f'''services:
   app:
@@ -42,6 +48,7 @@ with tempfile.TemporaryDirectory(prefix='allberto-006-') as temporary:
       - {envfile}
     volumes: {json.dumps(volumes)}
   nginx:
+    volumes: ["{nginx}:/etc/nginx/conf.d/laravel.conf:ro"]
     ports: !override ["127.0.0.1:8016:80"]
   pagarme-stub:
     image: node:24-alpine
@@ -53,6 +60,7 @@ with tempfile.TemporaryDirectory(prefix='allberto-006-') as temporary:
                         '-f', str(DOCS / 'local-backend/compose.yml'), '-f', str(override)]
     if subprocess.check_output(DOCKER + ['ps', '-aq', '--filter', f'label=com.docker.compose.project={PROJECT}']).strip():
         raise SystemExit('Project already exists; refusing to modify its containers.')
+    react = None
     try:
         run(compose + ['up', '-d', '--wait', '--wait-timeout', '240'])
         run(compose + ['exec', '-T', 'app', 'php', 'artisan', 'migrate', '--force'])
@@ -83,8 +91,19 @@ with tempfile.TemporaryDirectory(prefix='allberto-006-') as temporary:
             'PAGARME_COMPOSE': json.dumps(compose), 'PAGARME_TEST_EMAIL': env['IN_USER_EMAIL'],
             'PAGARME_TEST_PASSWORD': env['IN_PASSWORD'], 'PAGARME_TOKENIZER': str(script),
         }
+        react_log = (temp / 'react.log').open('w')
+        react = subprocess.Popen(['node', str(DOCS / 'node_modules/vite/bin/vite.js'), '--host', '127.0.0.1',
+                                  '--port', '3016', '--strictPort'], cwd=DOCS,
+                                 env=os.environ | {'VITE_API_URL': env['APP_URL'], 'VITE_IS_HOSTED': 'false'},
+                                 stdout=react_log, stderr=subprocess.STDOUT)
         run(['node', str(ROOT / 'tests/Pagarme/browser.mjs')], env=browser_env)
+        if react.poll() is not None:
+            raise RuntimeError('React test server exited unexpectedly')
     finally:
+        if react is not None:
+            react.terminate()
+            react.wait(timeout=10)
+            react_log.close()
         run(compose + ['down', '--volumes', '--remove-orphans'])
         remaining = subprocess.check_output(DOCKER + ['ps', '-aq', '--filter', f'label=com.docker.compose.project={PROJECT}']).strip()
         if remaining:

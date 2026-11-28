@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const base = 'http://localhost:8016';
 const compose = JSON.parse(process.env.PAGARME_COMPOSE);
-const php = mode => execFileSync('docker', [...compose.slice(1), 'exec', '-T', 'app', 'php', 'tests/Pagarme/integration.php', mode], { encoding: 'utf8' });
+const php = (mode, input) => execFileSync('docker', [...compose.slice(1), 'exec', '-T', 'app', 'php', 'tests/Pagarme/integration.php', mode], { encoding: 'utf8', input });
 let apiToken;
 const api = async (path, method = 'GET', body) => {
   const response = await fetch(base + '/api/v1/' + path, {
@@ -46,7 +46,7 @@ console.log(php('checks').trim());
 const createClient = async (name, document = '', vat = '') => (await api('clients', 'POST', {
   name, id_number: document, vat_number: vat, country_id: String(brazil.id),
   contacts: [{ first_name: 'Contato', last_name: 'Teste', email: `${name.toLowerCase()}@example.test` }],
-  settings: { currency_id: String(brl.id), language_id: String(pt.id) },
+  settings: { currency_id: String(brl.id), language_id: String(pt.id), client_online_payment_notification: false },
 })).data;
 const first = await createClient('Story006A', '529.982.247-25');
 const missing = await createClient('Story006B');
@@ -54,7 +54,7 @@ const partial = await createClient('Story006C', '', '11.222.333/0001-81');
 const listTokens = async client => (await api(`clients/${client.id}`)).data.gateway_tokens;
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 const pan = '4' + '1'.repeat(15);
-const cvv = String(990 + 7);
+const cvv = String(9900 + 97);
 const tokenizer = readFileSync(process.env.PAGARME_TOKENIZER, 'utf8');
 const pendingResponses = [];
 let tokenRequests = 0;
@@ -72,6 +72,15 @@ async function openPortal(client) {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin === base) {
+      if (request.method() === 'POST' && url.pathname === '/payments/process/response') {
+        const posted = request.postData() || '';
+        const fields = new URLSearchParams(posted);
+        assert(!posted.includes(pan) && !posted.includes(secret), 'PAN/secret sent to payment backend');
+        if (fields.has('pagarmetoken')) {
+          assert(!hasSensitive(posted), 'New card sent raw CVV to backend');
+          assert(!['number', 'cvv', 'password', 'holder_name', 'exp_month', 'exp_year'].some(key => fields.has(key)), 'Raw card fields in token payment');
+        }
+      }
       if (request.method() === 'POST' && url.pathname === '/client/payment_methods') {
         const posted = request.postData() || '';
         assert(!hasSensitive(posted), 'Sensitive value sent to backend');
@@ -99,7 +108,8 @@ async function openPortal(client) {
     return route.abort();
   });
   page = await context.newPage();
-  page.on('pageerror', () => errors.push('browser error'));
+  page.setDefaultTimeout(15000);
+  page.on('pageerror', error => errors.push(error.message));
   page.on('response', response => {
     if (response.url().startsWith(base) && response.request().resourceType() === 'document' && response.status() === 200) {
       pendingResponses.push(response.text().then(text => !hasSensitive(text), () => false));
@@ -246,6 +256,279 @@ try {
   assert(await page.locator('#pagarme-add').isDisabled());
   assert.equal((await state()).events.length, beforeFailure);
   console.log('PASS erro de tokenização/script indisponível: nenhuma chamada de cadastro ao backend');
+  scriptFailure = false;
+  await api(`clients/${first.id}`, 'PUT', { address1: '100, Rua Teste, Centro', city: 'São Paulo', state: 'SP', postal_code: '01001-000', settings: { currency_id: String(brl.id), language_id: String(pt.id), client_online_payment_notification: false } });
+  const gatewayId = JSON.parse(php('gateway-ids'))[0];
+  const createInvoice = async (client = first, amount = 123.45) => (await api('invoices?mark_sent=true', 'POST', {
+    client_id: client.id, line_items: [{ product_key: 'Story 007', cost: amount, quantity: 1 }],
+  })).data;
+  const invoiceState = async invoice => (await api(`invoices/${invoice.id}`)).data;
+  const payments = async invoice => (await api(`payments?client_id=${invoice.client_id}`)).data.filter(payment => payment.paymentables?.some(item => item.invoice_id === invoice.id));
+  async function checkout(invoice, client = first) {
+    await openPortal(client);
+    await page.evaluate(({ invoice, gatewayId }) => {
+      const form = document.createElement('form'); form.method = 'POST'; form.action = '/client/payments/process';
+      const fields = { _token: document.querySelector('meta[name="csrf-token"]').content,
+        company_gateway_id: gatewayId, payment_method_id: '1',
+        'payable_invoices[0][invoice_id]': invoice.id, 'payable_invoices[0][amount]': String(invoice.balance).replace('.', ',') };
+      for (const [name, value] of Object.entries(fields)) { const input = document.createElement('input'); input.name = name; input.value = value; form.appendChild(input); }
+      document.body.appendChild(form); form.submit();
+    }, { invoice, gatewayId });
+    try { await page.locator('#pagarme-payment').waitFor(); } catch (error) {
+      const message = await page.locator('[role=alert], .alert').allTextContents();
+      throw new Error('Checkout did not render: ' + message.join(' ') + ' URL=' + page.url() + ' body=' + (await page.locator('body').innerText()).slice(0, 2500));
+    }
+  }
+  async function paymentFields() {
+    assert.equal(await page.locator('#pagarme-response').count(), 1, 'Payment form missing: ' + (await page.locator('#pagarme-payment').innerText()));
+    return page.locator('#pagarme-response').evaluate(form => Object.fromEntries(new FormData(form)));
+  }
+  async function postPayment(fields) {
+    const text = await page.evaluate(async fields => {
+      if (fields._token !== 'expired') {
+        const html = await (await fetch('/client/invoices')).text();
+        fields._token = new DOMParser().parseFromString(html, 'text/html').querySelector('meta[name="csrf-token"]').content;
+      }
+      return (await fetch('/payments/process/response', {
+        method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(fields),
+      })).text();
+    }, fields);
+    assert(!hasSensitive(text), 'Sensitive value in payment response');
+    return text;
+  }
+  async function concurrentPayments(attempts) {
+    const sessions = await Promise.all(attempts.map(async fields => {
+      const session = await browser.newContext();
+      await session.request.get(base + '/client/key_login/' + first.contacts[0].contact_key);
+      const html = await (await session.request.get(base + '/client/invoices')).text();
+      assert(!hasSensitive(html));
+      const csrf = html.match(/<meta name="csrf-token" content="([^"]+)"/)[1];
+      return { session, fields: { ...fields, _token: csrf } };
+    }));
+    try {
+      const results = await Promise.all(sessions.map(async ({ session, fields }) => {
+        const response = await session.request.post(base + '/payments/process/response', { form: fields, maxRedirects: 0 });
+        const body = await response.text();
+        assert(!hasSensitive(body));
+        assert.equal(response.status(), 302);
+        assert.match(response.headers().location, /\/client\/(payments\/|invoices$)/, 'Rejected before driver');
+        return response.headers().location;
+      }));
+      return results;
+    } finally {
+      await Promise.all(sessions.map(({ session }) => session.close()));
+    }
+  }
+  async function payNew() {
+    await page.waitForFunction(() => !document.getElementById('pagarme-pay-new').disabled);
+    for (const [id, value] of Object.entries({ holder: 'CLIENTE TESTE', number: pan, month: '12', year: '2030', cvv })) {
+      await page.locator(`#pagarme-${id}`).fill(value);
+    }
+    const previous = page.url();
+    await page.locator('#pagarme-pay-new').click();
+    try { await page.waitForURL(url => url.href !== previous); } catch (error) {
+      const invalid = await page.locator('#pagarme-card :invalid').evaluateAll(elements => elements.map(element => ({ id: element.id, message: element.validationMessage })));
+      throw new Error('New-card submission failed: ' + JSON.stringify({ invalid, errors, tokenRequests, errorText: await page.locator('#pagarme-error').innerText(), stub: await state() }));
+    }
+  }
+  const paidInvoice = await createInvoice();
+  await openPortal(first);
+  await page.goto(base + '/client/invoices/' + paidInvoice.id);
+  await page.locator('#pagarme-payment').waitFor();
+  const newFields = await paymentFields();
+  await payNew();
+  let paid = await invoiceState(paidInvoice);
+  assert.equal(Number(paid.balance), 0);
+  assert.equal(String(paid.status_id), '4');
+  let payment = (await payments(paidInvoice))[0];
+  assert(payment, 'Payment missing');
+  assert.equal(Number(payment.amount), 123.45);
+  assert.equal(payment.transaction_reference, 'ch_Stub1');
+  assert.equal(String(payment.status_id), '4');
+  const order = (await state()).events.filter(event => event.path.endsWith('/orders')).at(-1);
+  assert.equal(order.installments, 1); assert.equal(order.amount, 12345);
+  assert.equal(order.idempotencyKey, newFields.payment_hash);
+  assert(order.cardToken && !order.cardId && !order.cvvMatched);
+  let savedToken = (await listTokens(first))[0];
+  assert.equal(savedToken.token, 'card_Order1');
+  console.log(php('origin', JSON.stringify({ card: savedToken.token, charge: payment.transaction_reference })).trim());
+  assert(!JSON.stringify(savedToken.meta).includes('untrusted_field'));
+  console.log('PASS 007 C1/C8: cartão novo tokenizado, pedido 1x/12345 centavos/chave=PaymentHash, charge como referência, fatura paga e origem no meta');
+
+  const savedInvoice = await createInvoice();
+  await checkout(savedInvoice);
+  await page.locator('#pagarme-source').selectOption(savedToken.id);
+  const beforeCvv = (await state()).events.length;
+  await page.locator('#pagarme-pay-saved').click();
+  assert.equal(await page.locator('#pagarme-saved-cvv').evaluate(input => input.validity.valueMissing), true);
+  assert.equal((await state()).events.length, beforeCvv);
+  const savedFields = { ...await paymentFields(), token: savedToken.id };
+  const missingCvv = await postPayment(savedFields);
+  assert(missingCvv.includes('Informe o código de segurança'));
+  assert.equal((await state()).events.length, beforeCvv);
+  const invalidCvv = await postPayment({ ...savedFields, password: 'invalid' });
+  assert(invalidCvv.includes('Informe o código de segurança'));
+  assert.equal((await state()).events.length, beforeCvv);
+  const expiredCsrf = await postPayment({ ...savedFields, _token: 'expired', password: cvv });
+  assert(/Token de validação expirado|Validation token was expired/.test(expiredCsrf));
+  assert.equal((await state()).events.length, beforeCvv);
+  console.log(execFileSync('docker', [...compose.slice(1), 'exec', '-T', 'app', 'php', 'tests/Pagarme/integration.php', 'audit-session'], { input: cvv, encoding: 'utf8' }).trim());
+  await checkout(savedInvoice);
+  await page.locator('#pagarme-source').selectOption(savedToken.id);
+  await page.locator('#pagarme-saved-cvv').fill(cvv);
+  await page.locator('#pagarme-saved').evaluate(form => {
+    form.requestSubmit(); form.requestSubmit();
+  });
+  await page.waitForURL(url => !url.pathname.endsWith('/process'));
+  assert.equal(Number((await invoiceState(savedInvoice)).balance), 0);
+  const savedOrder = (await state()).events.filter(event => event.path.endsWith('/orders')).at(-1);
+  assert.equal(savedOrder.cardId, savedToken.token); assert(savedOrder.cvvMatched && !savedOrder.cardToken);
+  console.log('PASS 007 C2: salvo sem CVV bloqueado no navegador e servidor; CVV inválido rejeitado; com CVV usa card_id e paga');
+
+  const declinedInvoice = await createInvoice();
+  await checkout(declinedInvoice);
+  await stubControl('/__order?status=failed');
+  const declined = await postPayment({ ...await paymentFields(), token: savedToken.id, password: cvv });
+  assert(declined.includes('Saldo ou limite insuficiente'));
+  assert(!declined.includes('untrusted internal detail'));
+  assert.equal(Number((await invoiceState(declinedInvoice)).balance), 123.45);
+  assert.equal((await payments(declinedInvoice)).length, 0);
+  console.log('PASS 007 C3: recusa traduzida por código; fatura aberta, zero pagamentos e sem texto interno');
+
+  for (const status of ['processing', 'pending']) {
+    const invoice = await createInvoice(); await checkout(invoice);
+    await stubControl(`/__order?status=${status}`);
+    await postPayment({ ...await paymentFields(), token: savedToken.id, password: cvv });
+    const pending = (await payments(invoice))[0];
+    assert.equal(String(pending.status_id), '1');
+    assert.match(pending.transaction_reference, /^ch_/);
+    assert.equal(Number((await invoiceState(invoice)).balance), 0);
+  }
+  console.log('PASS 007 C4: processing e pending geram Payment PENDING com charge; baixa nativa do saldo confirmada (D2)');
+
+  const secondGateway = (await api('company_gateways', 'POST', {
+    gateway_key: gateway.key, label: 'Pagar.me outro gateway', config: JSON.stringify({ secretKey: secret, publicKey: 'pk_test_Story006', statementDescriptor: 'ALLBERTO' }),
+    fees_and_limits: { '1': { is_enabled: true, min_limit: -1, max_limit: -1, fee_amount: 0, fee_percent: 0 } }, token_billing: 'off',
+  })).data;
+  const secondGatewayId = JSON.parse(php('gateway-ids'))[1];
+  const foreignGatewayToken = (await api('client_gateway_tokens', 'POST', {
+    client_id: first.id, company_gateway_id: secondGateway.id, gateway_type_id: '1', token: 'card_ForeignGateway',
+    gateway_customer_reference: 'cus_ForeignGateway', meta: { brand: 'visa', last4: '1111', exp_month: 12, exp_year: 2030, type: 1 },
+  })).data;
+  const tamperInvoice = await createInvoice(); await checkout(tamperInvoice);
+  const tamperFields = { ...await paymentFields(), token: savedToken.id, password: cvv };
+  const foreignClientToken = (await listTokens(partial))[0];
+  const beforeTamper = (await state()).events.length;
+  for (const change of [{ token: foreignClientToken.id }, { token: foreignGatewayToken.id }, { company_gateway_id: String(secondGatewayId) },
+    { amount_with_fee: '0.01' }, { amount_with_fee: '123.451' }, { currency: 'USD' }]) {
+    await postPayment({ ...tamperFields, ...change });
+    assert.equal((await state()).events.length, beforeTamper);
+  }
+  assert.equal((await payments(tamperInvoice)).length, 0);
+  console.log('PASS 007 C5: cartão de outro cliente/gateway, gateway trocado, valor e moeda adulterados; zero chamadas ao stub');
+
+  const duplicateInvoice = await createInvoice(); await checkout(duplicateInvoice);
+  const duplicateFields = { ...await paymentFields(), token: savedToken.id, password: cvv };
+  const beforeDouble = (await state()).orders;
+  await stubControl('/__order?delay=600');
+  const duplicateLocations = await concurrentPayments([duplicateFields, duplicateFields]);
+  assert.equal(duplicateLocations[0], duplicateLocations[1]);
+  assert.equal((await state()).orders, beforeDouble + 1);
+  assert.equal((await payments(duplicateInvoice)).length, 1);
+  assert.equal((await state()).events.filter(event => event.path.endsWith('/orders') && event.idempotencyKey === duplicateFields.payment_hash).length, 1);
+  console.log('PASS 007 C6: dois POST concorrentes, uma chamada de pedido, uma cobrança e um Payment');
+
+  const competingInvoice = await createInvoice(); await checkout(competingInvoice);
+  const firstAttempt = { ...await paymentFields(), token: savedToken.id, password: cvv };
+  await checkout(competingInvoice);
+  const secondAttempt = { ...await paymentFields(), token: savedToken.id, password: cvv };
+  assert.notEqual(firstAttempt.payment_hash, secondAttempt.payment_hash);
+  firstAttempt._token = secondAttempt._token;
+  const beforeCompeting = (await state()).orders;
+  await stubControl('/__order?delay=600');
+  await concurrentPayments([firstAttempt, secondAttempt]);
+  assert.equal((await state()).orders, beforeCompeting + 1);
+  assert.equal((await payments(competingInvoice)).length, 1);
+  console.log('PASS 007 D3: duas tentativas concorrentes com hashes diferentes reconferem saldo sob a mesma trava; uma cobrança');
+
+  const addressInvoice = await createInvoice(partial);
+  const beforeAddress = (await state()).events.length;
+  await checkout(addressInvoice, partial);
+  assert((await page.locator('body').innerText()).includes('endereço de cobrança válido'));
+  assert.equal(await page.locator('#pagarme-card').count(), 0);
+  // A complete checkout becomes invalid after the profile changes, so the server must revalidate it.
+  const staleAddressInvoice = await createInvoice(); await checkout(staleAddressInvoice);
+  const staleFields = { ...await paymentFields(), token: savedToken.id, password: cvv };
+  for (const invalid of [{ state: 'São Paulo' }, { state: 'SP', postal_code: '123' }, { postal_code: '01001-000', city: '' }]) {
+    await api(`clients/${first.id}`, 'PUT', { ...invalid, settings: { currency_id: String(brl.id), language_id: String(pt.id), client_online_payment_notification: false } });
+    assert((await postPayment(staleFields)).includes('endereço de cobrança válido'));
+    assert.equal((await state()).events.length, beforeAddress);
+  }
+  await api(`clients/${first.id}`, 'PUT', { state: 'SP', postal_code: '01001-000', city: 'São Paulo', settings: { currency_id: String(brl.id), language_id: String(pt.id), client_online_payment_notification: false } });
+  console.log('PASS 007 endereço: cadastro incompleto bloqueia formulário; UF/CEP/cidade inválidos bloqueiam POST, zero chamadas');
+
+  const partialInvoice = await createInvoice(); await checkout(partialInvoice);
+  await stubControl('/__order?amount=10000');
+  await postPayment({ ...await paymentFields(), token: savedToken.id, password: cvv });
+  assert.equal(Number((await payments(partialInvoice))[0].amount), 100);
+  assert.equal(Number((await invoiceState(partialInvoice)).balance), 23.45);
+  console.log('PASS 007 D4: charge de 10000 em pedido de 12345 gera Payment de 100,00 e saldo de 23,45');
+
+  for (const [policy, choice, shouldSave] of [['optin', 'false', false], ['optin', 'true', true], ['optout', 'true', true], ['optout', 'false', false], ['off', 'true', false]]) {
+    await api(`company_gateways/${createdGateway.id}`, 'PUT', { gateway_key: gateway.key, token_billing: policy,
+      config: JSON.stringify({ secretKey: secret, publicKey: 'pk_test_Story006', statementDescriptor: 'ALLBERTO' }) });
+    const policyInvoice = await createInvoice(); await checkout(policyInvoice);
+    const beforePolicy = (await listTokens(first)).length;
+    if (policy !== 'off') {
+      assert.equal(await page.locator('[name="token-billing-checkbox"]:checked').inputValue(), policy === 'optout' ? 'true' : 'false');
+      await page.locator(`[name="token-billing-checkbox"][value="${choice}"]`).check();
+      await payNew();
+    } else {
+      await postPayment({ ...await paymentFields(), pagarmetoken: 'token_PolicyOff', store_card: choice });
+    }
+    assert.equal(Number((await invoiceState(policyInvoice)).balance), 0);
+    assert.equal((await listTokens(first)).length, beforePolicy + (shouldSave ? 1 : 0));
+  }
+  console.log('PASS 007 opção de salvar: always, optin, optout e off respeitados; off ignora store_card adulterado');
+
+  await api(`company_gateways/${createdGateway.id}`, 'PUT', { gateway_key: gateway.key,
+    config: JSON.stringify({ secretKey: secret, publicKey: 'pk_test_Story006', statementDescriptor: 'ALLBERTO' }),
+    fees_and_limits: { '1': { is_enabled: true, min_limit: -1, max_limit: -1, fee_amount: 2, fee_percent: 0 } } });
+  const feeInvoice = await createInvoice(); await checkout(feeInvoice);
+  assert.equal(Number((await paymentFields()).amount_with_fee), 125.45);
+  await stubControl('/__order?amount=100');
+  await postPayment({ ...await paymentFields(), token: savedToken.id, password: cvv });
+  const feePayment = (await payments(feeInvoice))[0];
+  assert.equal(Number(feePayment.amount), 1);
+  assert.equal(Number(feePayment.applied), 1);
+  assert.equal(Number((await invoiceState(feeInvoice)).balance), 124.45);
+  assert.equal((await state()).events.filter(event => event.path.endsWith('/orders')).at(-1).amount, 12545);
+  await api(`company_gateways/${createdGateway.id}`, 'PUT', { gateway_key: gateway.key,
+    config: JSON.stringify({ secretKey: secret, publicKey: 'pk_test_Story006', statementDescriptor: 'ALLBERTO' }),
+    fees_and_limits: { '1': { is_enabled: true, min_limit: -1, max_limit: -1, fee_amount: 0, fee_percent: 0 } } });
+  console.log('PASS 007 D4/taxa: pedido 12545 inclui taxa de 200; captura de 100 gera Payment/aplicação de 1,00 e saldo 124,45');
+
+  const rejectedInvoice = await createInvoice(); await checkout(rejectedInvoice);
+  await stubControl('/__order?status=rejected');
+  assert((await postPayment({ ...await paymentFields(), token: savedToken.id, password: cvv })).includes('Confira seu cadastro e cartão'));
+  assert.equal((await payments(rejectedInvoice)).length, 0);
+  assert.equal(Number((await invoiceState(rejectedInvoice)).balance), 123.45);
+  await checkout(rejectedInvoice);
+  await postPayment({ ...await paymentFields(), token: savedToken.id, password: cvv });
+  assert.equal((await payments(rejectedInvoice)).length, 1);
+  console.log('PASS 007 HTTP 422: recusa segura sem pagamento; novo checkout pode corrigir e tentar novamente');
+
+  const uncertainInvoice = await createInvoice(); await checkout(uncertainInvoice);
+  await stubControl('/__order?status=unavailable');
+  const uncertainText = await postPayment({ ...await paymentFields(), token: savedToken.id, password: cvv });
+  assert(uncertainText.includes('aguarda confirmação'));
+  const afterUncertain = (await state()).events.length;
+  await checkout(uncertainInvoice);
+  assert((await postPayment({ ...await paymentFields(), token: savedToken.id, password: cvv })).includes('aguarda confirmação'));
+  assert.equal((await state()).events.length, afterUncertain);
+  assert.equal((await payments(uncertainInvoice)).length, 0);
+  console.log('PASS 007 D3: HTTP 503 persiste tentativa incerta; novo PaymentHash da mesma fatura não chama o stub');
+
   assert((await Promise.all(pendingResponses)).every(Boolean), 'Portal responses unavailable or contain sensitive values');
   assert.deepEqual(errors, []);
   assert(backendCardPosts >= 4 && tokenRequests >= 4);
@@ -258,7 +541,7 @@ try {
   console.log('PASS busca em logs dos containers e respostas do portal: PAN=0, CVV=0, segredo=0');
   console.log(`PASS integração real local; ${tokenRequests} tokenizações interceptadas, zero chamadas à API externa`);
 } catch (error) {
-  throw new Error(String(error.message).replaceAll(pan, '[PAN]').replaceAll(cvv, '[CVV]').replaceAll(secret, '[SECRET]'));
+  throw new Error(String(error.stack || error.message).replaceAll(pan, '[PAN]').replaceAll(cvv, '[CVV]').replaceAll(secret, '[SECRET]'));
 } finally {
   await browser.close();
 }

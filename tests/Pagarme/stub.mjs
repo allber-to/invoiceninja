@@ -7,17 +7,21 @@ let failCard = false;
 let failDelete = false;
 let failCustomer = false;
 let brand = 'Visa';
+let orders = 0;
+let orderMode = {};
+const orderResponses = new Map();
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://stub');
   const send = (status, body = {}) => {
     res.writeHead(status, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(body));
   };
-  if (url.pathname === '/__state') return send(200, { events, customers, cards });
+  if (url.pathname === '/__state') return send(200, { events, customers, cards, orders });
   if (url.pathname === '/__fail-card') { failCard = true; return send(200); }
   if (url.pathname === '/__fail-delete') { failDelete = true; return send(200); }
   if (url.pathname === '/__fail-customer') { failCustomer = true; return send(200); }
   if (url.pathname === '/__brand') { brand = url.searchParams.get('value'); return send(200); }
+  if (url.pathname === '/__order') { orderMode = Object.fromEntries(url.searchParams); return send(200); }
   let raw = '';
   for await (const chunk of req) raw += chunk;
   let body;
@@ -38,6 +42,37 @@ http.createServer(async (req, res) => {
     if (failCard) { failCard = false; return send(412, { message: 'Untrusted error body must never be logged' }); }
     cards++;
     return send(200, { id: `card_Stub${cards}`, brand, last_four_digits: '1111', exp_month: 12, exp_year: 2030 });
+  }
+  if (req.method === 'POST' && url.pathname === '/core/v5/orders') {
+    const key = req.headers['idempotency-key'];
+    const payment = body.payments?.[0];
+    const card = payment?.credit_card;
+    const address = card?.card?.billing_address;
+    const validCvv = card?.card?.cvv === String(9900 + 97);
+    Object.assign(event, { idempotencyKey: key, amount: payment?.amount, installments: card?.installments,
+      cardId: card?.card_id, cardToken: card?.card_token, cvvMatched: validCvv, currency: body.currency,
+      customerId: body.customer_id, code: body.code, metadata: body.metadata, address });
+    if (!key || payment.payment_method !== 'credit_card' || card.installments !== 1 || body.currency !== 'BRL'
+      || payment.amount !== body.items[0].amount || !Number.isInteger(payment.amount)
+      || !address?.line_1 || !address.city || !/^[A-Z]{2}$/.test(address.state) || !/^[0-9]{8}$/.test(address.zip_code)
+      || address.country !== 'BR' || (!!card.card_id === !!card.card_token) || (card.card_id && !validCvv)) return send(422);
+    if (orderResponses.has(key)) return send(200, orderResponses.get(key));
+    const mode = orderMode; orderMode = {};
+    orders++;
+    if (mode.delay) await new Promise(resolve => setTimeout(resolve, Number(mode.delay)));
+    if (mode.status === 'rejected') return send(422, { message: 'Untrusted validation details' });
+    if (mode.status === 'unavailable') return send(503, { message: 'Do not echo or log request details' });
+    const amount = mode.amount ? Number(mode.amount) : payment.amount;
+    const status = mode.status || 'paid';
+    const result = { id: `or_Stub${orders}`, currency: 'BRL', customer: { id: body.customer_id }, charges: [{
+      id: `ch_Stub${orders}`, currency: mode.currency || 'BRL', customer: { id: body.customer_id }, payment_method: 'credit_card',
+      status, amount: payment.amount, ...(status === 'paid' ? { paid_amount: amount } : {}),
+      last_transaction: { acquirer_return_code: '1016', acquirer_message: 'untrusted internal detail',
+        card: { id: card.card_id || `card_Order${orders}`, brand: 'Visa', last_four_digits: '1111', exp_month: 12, exp_year: 2030,
+          untrusted_field: 'must not persist' } },
+    }] };
+    orderResponses.set(key, result);
+    return send(200, result);
   }
   if (req.method === 'DELETE' && /^\/core\/v5\/customers\/cus_\w+\/cards\/card_\w+$/.test(url.pathname)) {
     if (failDelete) { failDelete = false; return send(503, { message: 'Untrusted delete error' }); }

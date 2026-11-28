@@ -40,10 +40,11 @@ class CreditCard implements LivewireMethodInterface
 
             Cache::store('redis')->lock("pagarme:customer:{$client->company_id}:{$this->driver->company_gateway->id}:{$client->id}", 120)
                 ->block(5, fn () => $this->storeCard($token));
-        } catch (\InvalidArgumentException | ApiException | LockTimeoutException $exception) {
+        } catch (\InvalidArgumentException | ApiException | \JsonException | LockTimeoutException $exception) {
             $this->driver->logFailure('create_card', (int) $exception->getCode());
             $message = $exception instanceof LockTimeoutException
-                ? 'Já existe um cadastro de cartão em andamento. Tente novamente.' : $exception->getMessage();
+                ? 'Já existe um cadastro de cartão em andamento. Tente novamente.'
+                : ($exception instanceof \JsonException ? 'Confira os dados do seu cadastro e tente novamente.' : $exception->getMessage());
 
             return redirect()->route('client.payment_methods.index')->withErrors($message);
         }
@@ -51,11 +52,11 @@ class CreditCard implements LivewireMethodInterface
         return redirect()->route('client.payment_methods.index');
     }
 
-    private function storeCard(string $token): void
+    public function customerData(): array
     {
         $client = $this->driver->client;
-        $scope = ['company_id' => $client->company_id, 'company_gateway_id' => $this->driver->company_gateway->id, 'client_id' => $client->id];
-        $customer = Payload::customer([
+
+        return Payload::customer([
             'id_number' => $client->id_number, 'vat_number' => $client->vat_number,
             'name' => $client->present()->name(), 'email' => $client->present()->email(),
             'code' => $client->hashed_id, 'phone' => $client->phone,
@@ -63,6 +64,12 @@ class CreditCard implements LivewireMethodInterface
             'postal_code' => $client->postal_code, 'city' => $client->city,
             'state' => $client->state, 'country' => $client->country?->iso_3166_2,
         ]);
+    }
+
+    public function customerId(array $customer): string
+    {
+        $client = $this->driver->client;
+        $scope = ['company_id' => $client->company_id, 'company_gateway_id' => $this->driver->company_gateway->id, 'client_id' => $client->id];
         $customerId = ClientGatewayToken::query()->where($scope)->whereNotNull('gateway_customer_reference')->value('gateway_customer_reference')
             ?: DB::table('pagarme_customers')->where($scope)->value('customer_id');
         $api = $this->driver->api();
@@ -73,13 +80,29 @@ class CreditCard implements LivewireMethodInterface
 
         // Persist before requesting the card so a declined first card does not lose the customer.
         DB::table('pagarme_customers')->updateOrInsert($scope, ['customer_id' => $customerId]);
-        $card = $api->createCard($customerId, $token, $customer['address'] ?? []);
 
+        return $customerId;
+    }
+
+    private function storeCard(string $token): void
+    {
+        $customer = $this->customerData();
+        $customerId = $this->customerId($customer);
+        $this->persistCard($this->driver->api()->createCard($customerId, $token, $customer['address'] ?? []), $customerId);
+    }
+
+    public function persistCard(array $card, string $customerId): void
+    {
+        $client = $this->driver->client;
+        $scope = ['company_id' => $client->company_id, 'company_gateway_id' => $this->driver->company_gateway->id, 'client_id' => $client->id];
         DB::transaction(function () use ($client, $scope, $customerId, $card) {
             $client->newQuery()->whereKey($client->id)->lockForUpdate()->firstOrFail();
             $existing = ClientGatewayToken::query()->where($scope)->where('token', $card['token'])->first();
             if ($existing) {
                 $client->gateway_tokens()->update(['is_default' => false]);
+                if (! isset($card['payment_meta']->origin_charge_id) && isset($existing->meta->origin_charge_id)) {
+                    $card['payment_meta']->origin_charge_id = $existing->meta->origin_charge_id;
+                }
                 $existing->meta = $card['payment_meta'];
                 $existing->gateway_customer_reference = $customerId;
                 $existing->is_default = true;
@@ -92,12 +115,15 @@ class CreditCard implements LivewireMethodInterface
 
     public function livewirePaymentView(array $data): string
     {
-        return 'gateways.pagarme.unavailable';
+        return 'gateways.pagarme.pay';
     }
 
     public function paymentData(array $data): array
     {
         $data['gateway'] = $this->driver;
+        if ($this->driver->payment_hash) {
+            $data = (new PortalPayment($this->driver))->viewData($data);
+        }
 
         return $data;
     }

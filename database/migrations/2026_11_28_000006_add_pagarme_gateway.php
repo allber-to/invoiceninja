@@ -16,7 +16,7 @@ return new class extends Migration {
                 $table->unsignedInteger('company_gateway_id');
                 $table->unsignedInteger('client_id');
                 $table->string('customer_id');
-                $table->unique(['company_id', 'company_gateway_id', 'client_id'], 'pagarme_customer_scope');
+                $table->primary(['company_id', 'company_gateway_id', 'client_id']);
             });
         }
 

@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory(prefix='allberto-006-') as temporary:
     overlay = ['app/Models/Gateway.php', 'app/Console/Commands/PagarmeEnsureGateway.php', 'app/PaymentDrivers/PagarmePaymentDriver.php',
                'app/PaymentDrivers/Pagarme', 'resources/views/portal/ninja2020/gateways/pagarme',
                'config/pagarme.php', 'database/migrations/2026_11_28_000006_add_pagarme_gateway.php',
-               'database/migrations/2026_11_28_000007_add_primary_key_to_pagarme_customers.php', 'tests/Pagarme']
+               'tests/Pagarme']
     volumes = [f'{ROOT / path}:/var/www/html/{path}:ro' for path in overlay]
     override = temp / 'overlay.yml'
     override.write_text(f'''services:

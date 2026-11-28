@@ -3,6 +3,11 @@
 require __DIR__ . '/../../vendor/autoload.php';
 $app = require __DIR__ . '/../../bootstrap/app.php';
 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+// Laravel's console exception renderer can exit successfully outside Artisan.
+set_exception_handler(function (Throwable $exception): void {
+    fwrite(STDERR, 'FAIL integração: ' . get_class($exception) . ' em ' . basename($exception->getFile()) . ':' . $exception->getLine() . PHP_EOL);
+    exit(1);
+});
 
 use App\Models\CompanyGateway;
 use App\Models\Gateway;
@@ -20,6 +25,46 @@ function verify(bool $condition, string $message): void
 }
 
 $mode = $argv[1] ?? 'checks';
+if ($mode === 'origin') {
+    $input = json_decode(stream_get_contents(STDIN), true, flags: JSON_THROW_ON_ERROR);
+    $payment = App\Models\Payment::where('transaction_reference', $input['charge'])->firstOrFail();
+    $token = App\Models\ClientGatewayToken::where('client_id', $payment->client_id)
+        ->where('company_gateway_id', $payment->company_gateway_id)->where('token', $input['card'])->firstOrFail();
+    verify($token->meta->origin_charge_id === $input['charge'], 'Origin charge missing from token meta');
+    verify(! isset($token->meta->untrusted_field), 'Untrusted response fields stored');
+    DB::beginTransaction();
+    try {
+        $driver = $token->gateway->driver($token->client)->setPaymentMethod(1);
+        $card = ['token' => $token->token, 'payment_method_id' => 1, 'payment_meta' => clone $token->meta];
+        unset($card['payment_meta']->origin_charge_id);
+        (new App\PaymentDrivers\Pagarme\CreditCard($driver))->persistCard($card, $token->gateway_customer_reference);
+        verify($token->refresh()->meta->origin_charge_id === $input['charge'], 'Re-authorization erased origin');
+    } finally {
+        DB::rollBack();
+    }
+    echo "PASS 007 C8: origin_charge_id conferido no banco; recadastro preserva origem; transformer nativo mantém sua lista de campos\n";
+    exit;
+}
+
+if ($mode === 'audit-session') {
+    $cvv = stream_get_contents(STDIN);
+    foreach (['default', 'cache'] as $connection) {
+        $redis = Illuminate\Support\Facades\Redis::connection($connection);
+        foreach ($redis->keys('*') as $key) {
+            if ((string) $redis->type($key) === 'string') {
+                verify(! preg_match('/(?<![0-9])' . preg_quote($cvv, '/') . '(?![0-9])/', $redis->get($key)), 'CVV in Redis');
+            }
+        }
+    }
+    echo "PASS 007 C7: CVV ausente das sessões/cache Redis, inclusive após rejeição CSRF\n";
+    exit;
+}
+
+if ($mode === 'gateway-ids') {
+    echo json_encode(CompanyGateway::query()->orderBy('id')->pluck('id')->all());
+    exit;
+}
+
 if ($mode === 'checks') {
     verify($app->configurationIsCached(), 'Configuration is not cached');
     verify(config('pagarme.api_base_url') === 'http://pagarme-stub:8080/core/v5', 'Cached Pagar.me URL missing');
@@ -62,13 +107,12 @@ if ($mode === 'checks') {
 
 if ($mode === 'audit') {
     $customers = DB::table('pagarme_customers')->orderBy('client_id')->get()->toJson();
-    $primaryMigration = require __DIR__ . '/../../database/migrations/2026_11_28_000007_add_primary_key_to_pagarme_customers.php';
-    $primaryMigration->down();
-    verify(! Schema::hasIndex('pagarme_customers', ['company_id', 'company_gateway_id', 'client_id'], 'primary'), 'Primary key rollback failed');
-    $primaryMigration->up();
+    $migration = require __DIR__ . '/../../database/migrations/2026_11_28_000006_add_pagarme_gateway.php';
+    $migration->up();
+    $migration->up();
     verify(Schema::hasIndex('pagarme_customers', ['company_id', 'company_gateway_id', 'client_id'], 'primary'), 'Customer scope primary key missing');
-    verify(DB::table('pagarme_customers')->orderBy('client_id')->get()->toJson() === $customers, 'Primary key migration changed customers');
-    echo "PASS chave primária composta: migração adicional/rollback preservam clientes existentes\n";
+    verify(DB::table('pagarme_customers')->orderBy('client_id')->get()->toJson() === $customers, 'Migration changed customers');
+    echo "PASS chave primária composta na 000006; duas reexecuções preservam clientes existentes\n";
     $needles = json_decode(stream_get_contents(STDIN), true, flags: JSON_THROW_ON_ERROR);
     $found = [];
     $scan = function (string $value, string $source) use ($needles, &$found) {

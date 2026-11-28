@@ -39,7 +39,12 @@ class ApiClient
         $this->request('DELETE', "/customers/{$customerId}/cards/{$cardId}");
     }
 
-    private function request(string $method, string $path, ?array $body = null, ?string $idempotencyKey = null): array
+    public function createOrder(#[\SensitiveParameter] array $order): array
+    {
+        return $this->request('POST', '/orders', $order['body'], $order['headers']['Idempotency-Key']);
+    }
+
+    private function request(string $method, string $path, #[\SensitiveParameter] ?array $body = null, ?string $idempotencyKey = null): array
     {
         $headers = ['Accept' => 'application/json'];
         if ($idempotencyKey !== null) {

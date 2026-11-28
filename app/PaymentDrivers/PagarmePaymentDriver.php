@@ -67,12 +67,12 @@ class PagarmePaymentDriver extends BaseDriver implements LivewireMethodInterface
 
     public function processPaymentView(array $data)
     {
-        return render($this->livewirePaymentView($data), $this->paymentData($data));
+        return render('gateways.pagarme.payment', $this->paymentData($data));
     }
 
     public function processPaymentResponse(Request $request)
     {
-        throw new PaymentFailed('O pagamento pela Pagar.me ainda não está disponível.', 422);
+        return (new \App\PaymentDrivers\Pagarme\PortalPayment($this))->pay($request);
     }
 
     public function tokenBilling(ClientGatewayToken $cgt, PaymentHash $payment_hash)

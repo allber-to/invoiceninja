@@ -8,6 +8,7 @@ use App\Models\PaymentHash;
 class Payload
 {
     public const DOCUMENT_REQUIRED = 'Complete seu cadastro com CPF ou CNPJ antes de adicionar um cartão.';
+    public const ADDRESS_REQUIRED = 'Complete seu cadastro com um endereço de cobrança válido no Brasil (rua, cidade, UF com 2 letras e CEP com 8 dígitos) antes de pagar com cartão.';
 
     public static function document(?string $idNumber, ?string $vatNumber): string
     {
@@ -66,6 +67,11 @@ class Payload
                 return [];
             }
         }
+        if ($address['country'] !== 'BR' || ! preg_match('/^[a-zA-Z]{2}$/D', $address['state'])
+            || ! preg_match('/^[0-9]{8}$/D', $address['zip_code'])) {
+            return [];
+        }
+        $address['state'] = strtoupper($address['state']);
 
         return $address;
     }
@@ -102,10 +108,33 @@ class Payload
         ];
     }
 
-    public static function order(PaymentHash $hash, string $customerId, string $cardId, string $descriptor): array
+    public static function order(PaymentHash $hash, string $customerId, #[\SensitiveParameter] array $card, string $descriptor): array
     {
         self::id($customerId, 'cus');
-        self::id($cardId, 'card');
+        if (($hash->data->pagarme_currency ?? null) !== 'BRL') {
+            throw new \InvalidArgumentException('O pagamento com cartão exige moeda BRL.');
+        }
+        if (isset($card['card_id']) === isset($card['card_token'])) {
+            throw new \InvalidArgumentException('Selecione um cartão para pagar.');
+        }
+        $source = isset($card['card_id']) ? 'card_id' : 'card_token';
+        self::id($card[$source], $source === 'card_id' ? 'card' : 'token');
+        $address = $card['billing_address'] ?? [];
+        $address = self::address([
+            'address1' => $address['line_1'] ?? '', 'address2' => $address['line_2'] ?? '',
+            'postal_code' => $address['zip_code'] ?? '', 'city' => $address['city'] ?? '',
+            'state' => $address['state'] ?? '', 'country' => $address['country'] ?? '',
+        ]);
+        if (! $address) {
+            throw new \InvalidArgumentException(self::ADDRESS_REQUIRED);
+        }
+        $details = ['billing_address' => $address];
+        if ($source === 'card_id') {
+            if (! is_string($card['cvv'] ?? null) || ! preg_match('/^[0-9]{3,4}$/D', $card['cvv'])) {
+                throw new \InvalidArgumentException('Informe o código de segurança (CVV) do cartão para concluir este pagamento.');
+            }
+            $details['cvv'] = $card['cvv'];
+        }
         $invoices = array_map(fn ($invoice) => (string) ((array) $invoice)['invoice_id'], $hash->invoices());
         $amount = $hash->data->amount_with_fee ?? null;
         if (! $invoices || ! is_numeric($amount) || ! is_finite((float) $amount) || $amount <= 0 || $amount > 21474836.47
@@ -122,11 +151,13 @@ class Payload
             'headers' => ['Idempotency-Key' => $hash->hash],
             'body' => [
                 'code' => $code,
+                'currency' => 'BRL',
                 'customer_id' => $customerId,
                 'items' => [['amount' => $cents, 'quantity' => 1, 'code' => $code, 'description' => 'Fatura ' . implode(', ', $invoices)]],
                 'payments' => [[
                     'payment_method' => 'credit_card', 'amount' => $cents,
-                    'credit_card' => ['installments' => 1, 'statement_descriptor' => $descriptor, 'card_id' => $cardId],
+                    'credit_card' => ['installments' => 1, 'operation_type' => 'auth_and_capture', 'statement_descriptor' => $descriptor,
+                        $source => $card[$source], 'card' => $details],
                 ]],
                 'metadata' => ['invoice_ids' => implode(',', $invoices), 'payment_hash' => $hash->hash],
             ],

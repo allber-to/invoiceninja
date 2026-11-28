@@ -1,3 +1,5 @@
+> **Story 007 implementada:** veja [relatório, decisões e critérios](README-007.md) e [execução completa](evidence-007.txt). A suíte abaixo agora cobre 006 + 007. A seção histórica da 006 foi preservada; a chave primária foi consolidada na migração 000006 e a 000007 foi removida na 007.
+
 # Story 006 — implementação e evidência
 
 Backend da story 006 na branch `luizstay/feat-pagarme`, com rodada de correções sobre `9d605e4` após as revisões de Fable e Astra. O critério 7 aceita o contrato administrativo nativo, conforme esclarecimento da story. O frontend está aplicado no working tree de `stingaree`, sem commit; `frontend.patch` acompanha o diff atualizado. Nova revisão dos CTOs e homologação real (011) permanecem pendentes.

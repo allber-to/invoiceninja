@@ -105,19 +105,44 @@ check(json_decode((string) $history[1]['request']->getBody(), true) === ['token'
 check($history[2]['request']->getMethod() === 'DELETE' && $history[2]['request']->getUri()->getPath() === '/core/v5/customers/cus_Test1/cards/card_Test1', 'Delete path');
 echo "PASS HTTP simulado: Basic Auth, TLS, timeouts, idempotência, POST/DELETE e erros sem corpo\n";
 
+$testCvv = (string) (100 + 23);
 $hash = new PaymentHash();
 $hash->hash = 'PaymentHash006';
 $hash->fee_total = 999;
-$hash->data = (object) ['amount_with_fee' => 123.45, 'invoices' => [['invoice_id' => 'INV006', 'amount' => 1]]];
-$order = Payload::order($hash, 'cus_Test1', 'card_Test1', 'ALLBERTO');
+$hash->data = (object) ['pagarme_currency' => 'BRL', 'amount_with_fee' => 123.45, 'invoices' => [['invoice_id' => 'INV006', 'amount' => 1]]];
+$order = Payload::order($hash, 'cus_Test1', ['card_id' => 'card_Test1', 'cvv' => $testCvv, 'billing_address' => $complete['address']], 'ALLBERTO');
 check($order['headers']['Idempotency-Key'] === $hash->hash, 'Order idempotency');
 check($order['body']['items'][0]['amount'] === 12345 && $order['body']['payments'][0]['amount'] === 12345, 'Use amount_with_fee exactly, not fee_total or invoice sum');
 check($order['body']['code'] === 'invoice_INV006' && $order['body']['metadata']['payment_hash'] === $hash->hash, 'Invoice/hash correlation');
-check($order['body']['payments'][0]['credit_card'] === ['installments' => 1, 'statement_descriptor' => 'ALLBERTO', 'card_id' => 'card_Test1'], 'One installment, descriptor, card');
-$hash->data = (object) ['amount_with_fee' => 0.29, 'invoices' => [(object) ['invoice_id' => 'INV006']]];
-check(Payload::order($hash, 'cus_Test1', 'card_Test1', 'ALLBERTO')['body']['payments'][0]['amount'] === 29, 'Rounding cents');
+check($order['body']['payments'][0]['credit_card'] === ['installments' => 1, 'operation_type' => 'auth_and_capture', 'statement_descriptor' => 'ALLBERTO', 'card_id' => 'card_Test1', 'card' => ['billing_address' => $complete['address'], 'cvv' => $testCvv]], 'One installment, descriptor, card');
+$hash->data = (object) ['pagarme_currency' => 'BRL', 'amount_with_fee' => 0.29, 'invoices' => [(object) ['invoice_id' => 'INV006']]];
+check(Payload::order($hash, 'cus_Test1', ['card_id' => 'card_Test1', 'cvv' => $testCvv, 'billing_address' => $complete['address']], 'ALLBERTO')['body']['payments'][0]['amount'] === 29, 'Rounding cents');
 foreach ([0, -1, 0.001, 21474836.48] as $amount) {
-    $hash->data = (object) ['amount_with_fee' => $amount, 'invoices' => [['invoice_id' => 'INV006']]];
-    rejects(fn () => Payload::order($hash, 'cus_Test1', 'card_Test1', 'ALLBERTO'), InvalidArgumentException::class);
+    $hash->data = (object) ['pagarme_currency' => 'BRL', 'amount_with_fee' => $amount, 'invoices' => [['invoice_id' => 'INV006']]];
+    rejects(fn () => Payload::order($hash, 'cus_Test1', ['card_id' => 'card_Test1', 'cvv' => $testCvv, 'billing_address' => $complete['address']], 'ALLBERTO'), InvalidArgumentException::class);
 }
 echo 'PASS pedido em 1x, centavos, descritor, metadata e idempotência; PHP ' . PHP_VERSION . "\n";
+
+foreach ([['state' => 'São Paulo'], ['state' => 'S1'], ['postal_code' => '123'], ['country' => 'US']] as $invalid) {
+    check(Payload::address(array_replace($client, $invalid)) === [], 'Invalid Brazilian billing address');
+}
+$hash->data = (object) ['pagarme_currency' => 'BRL', 'amount_with_fee' => 123.45, 'invoices' => [['invoice_id' => 'INV007']]];
+$newCard = ['card_token' => 'token_New', 'billing_address' => $complete['address']];
+$newOrder = Payload::order($hash, 'cus_Test1', $newCard, 'ALLBERTO');
+check($newOrder['body']['payments'][0]['credit_card']['card_token'] === 'token_New', 'New card token');
+check(! isset($newOrder['body']['payments'][0]['credit_card']['card']['cvv']), 'New card must not expose CVV');
+foreach ([null, '', '12', '12345', ['invalid']] as $invalid) {
+    rejects(fn () => Payload::order($hash, 'cus_Test1', ['card_id' => 'card_Test1', 'cvv' => $invalid, 'billing_address' => $complete['address']], 'ALLBERTO'), InvalidArgumentException::class);
+}
+$hash->data = (object) array_replace((array) $hash->data, ['pagarme_currency' => 'USD']);
+rejects(fn () => Payload::order($hash, 'cus_Test1', $newCard, 'ALLBERTO'), InvalidArgumentException::class);
+echo "PASS 007 payload: token novo sem CVV aberto, salvo exige CVV válido, somente BRL, UF/CEP/país inválidos rejeitados\n";
+foreach (['1001' => 'vencido', '1016' => 'insuficiente', '1045' => 'segurança', '1004' => 'bloqueado', '1002' => 'segurança', '1061' => 'não suportada', '9107' => 'não respondeu', '5000' => 'no momento', 'unknown' => 'emissor'] as $code => $expected) {
+    $message = App\PaymentDrivers\Pagarme\DeclineReason::message(['last_transaction' => ['acquirer_return_code' => $code, 'acquirer_message' => $secret]]);
+    check(str_contains($message, $expected) && ! str_contains($message, $secret), 'Safe decline mapping');
+}
+foreach (['zip_code' => 'CEP', 'cvv' => 'CVV', 'document' => 'CPF'] as $field => $expected) {
+    $message = App\PaymentDrivers\Pagarme\DeclineReason::message(['last_transaction' => ['gateway_response' => ['errors' => [['message' => $field . ' ' . $secret]]]]]);
+    check(str_contains($message, $expected) && ! str_contains($message, $secret), 'Safe validation mapping');
+}
+echo "PASS 007 recusas: validade, limite, CVV, bloqueio, segurança, modalidade, indisponibilidade e fallback; nunca ecoa texto remoto\n";

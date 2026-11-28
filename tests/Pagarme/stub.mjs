@@ -14,6 +14,10 @@ const disconnects = new Map();
 const timeouts = new Map();
 const retryStatuses = new Map();
 let lookupHidden = false;
+let lookupAmbiguous = false;
+let lookupPrimaryEmpty = false;
+let lookupPrimaryAmbiguous = false;
+let lookupIncomplete = false;
 let refundMode = {};
 let chargeGetStatus = 0;
 let refunds = 0;
@@ -39,6 +43,7 @@ http.createServer(async (req, res) => {
       if (['amount', 'paid_amount', 'canceled_amount'].includes(key)) charge[key] = Number(value);
       if (key === 'customer') charge.customer = { id: value };
       if (key === 'metadata_hash') order.metadata.payment_hash = value;
+      if (key === 'extra_charge') order.charges.push({ ...charge, id: 'ch_Ambiguous009B' });
       if (key === 'no_order') chargesWithoutOrder.add(charge.id);
     }
     return send(200);
@@ -47,7 +52,7 @@ http.createServer(async (req, res) => {
   if (url.pathname === '/__fail-delete') { failDelete = true; return send(200); }
   if (url.pathname === '/__fail-customer') { failCustomer = true; return send(200); }
   if (url.pathname === '/__brand') { brand = url.searchParams.get('value'); return send(200); }
-  if (url.pathname === '/__lookup') { lookupHidden = url.searchParams.get('hidden') === 'true'; return send(200); }
+  if (url.pathname === '/__lookup') { lookupHidden = url.searchParams.get('hidden') === 'true'; lookupAmbiguous = url.searchParams.get('ambiguous') === 'true'; lookupPrimaryEmpty = url.searchParams.get('primary_empty') === 'true'; lookupPrimaryAmbiguous = url.searchParams.get('primary_ambiguous') === 'true'; lookupIncomplete = url.searchParams.get('incomplete') === 'true'; return send(200); }
   if (url.pathname === '/__order') { orderMode = Object.fromEntries(url.searchParams); return send(200); }
   let raw = '';
   for await (const chunk of req) raw += chunk;
@@ -105,8 +110,15 @@ http.createServer(async (req, res) => {
   }
   if (req.method === 'GET' && url.pathname === '/core/v5/orders') {
     event.code = url.searchParams.get('code');
-    return send(200, { data: lookupHidden ? [] : [...orderResponses.values()].filter(order =>
-      order.code === event.code && order.customer.id === url.searchParams.get('customer_id')) });
+    const matches = [...orderResponses.values()].filter(order => (!event.code || order.code === event.code) && order.customer.id === url.searchParams.get('customer_id'));
+    if (lookupPrimaryAmbiguous && event.code?.startsWith('invoice_')) {
+      const last = [...orderResponses.values()].at(-1); return send(200, { data: [last, last] });
+    }
+    if (!event.code) {
+      const page = Number(url.searchParams.get('page') || 1);
+      return send(200, { data: matches.slice((page - 1) * 30, page * 30), paging: lookupIncomplete || matches.length > page * 30 ? { next: 'next' } : {} });
+    }
+    return send(200, { data: lookupHidden || (lookupPrimaryEmpty && event.code?.startsWith('invoice_')) ? [] : lookupAmbiguous ? [...matches, ...matches] : matches, paging: lookupIncomplete ? { next: 'next' } : {} });
   }
   if (req.method === 'POST' && url.pathname === '/core/v5/orders') {
     const key = req.headers['idempotency-key'];

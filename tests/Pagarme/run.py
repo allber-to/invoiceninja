@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory(prefix='allberto-006-') as temporary:
     envfile = temp / '.env'
     envfile.write_text('\n'.join(f'{key}={value}' for key, value in env.items()) + '\n')
     envfile.chmod(0o600)
-    overlay = ['app/Models/Gateway.php', 'app/Services/Invoice/InvoiceService.php', 'app/Console/Commands/PagarmeEnsureGateway.php', 'app/PaymentDrivers/PagarmePaymentDriver.php',
+    overlay = ['app/Models/Gateway.php', 'app/Services/Invoice/InvoiceService.php', 'app/Console/Kernel.php', 'app/Console/Commands/PagarmeEnsureGateway.php', 'app/Console/Commands/PagarmeReconcile.php', 'app/PaymentDrivers/PagarmePaymentDriver.php',
                'app/PaymentDrivers/Pagarme', 'resources/views/portal/ninja2020/gateways/pagarme',
                'config/pagarme.php', 'database/migrations/2026_11_28_000006_add_pagarme_gateway.php',
                'tests/Pagarme']

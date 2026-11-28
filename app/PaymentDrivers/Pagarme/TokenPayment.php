@@ -47,6 +47,7 @@ class TokenPayment
             return InvoiceLock::run($client->company_id, $invoice->id, function () use ($token, $hash, $invoice, $client, $gateway) {
                 $hash->refresh();
                 $invoice->refresh();
+                Reconcile::guardDeleted($invoice);
                 if ($hash->payment_id) {
                     return $hash->payment;
                 }
@@ -92,7 +93,7 @@ class TokenPayment
                     ];
                 }
                 $hash->withData('pagarme_attempt', ['state' => 'in_progress', 'invoice_ids' => [$invoice->id],
-                    'customer_id' => $token->gateway_customer_reference]);
+                    'customer_id' => $token->gateway_customer_reference, 'reference' => $hash->hash]);
                 $retried = false;
                 try {
                     try {
@@ -166,10 +167,11 @@ class TokenPayment
         $this->driver->setPaymentHash($hash);
         $customerId = $hash->data->pagarme_attempt->customer_id ?? $token->gateway_customer_reference;
         $hash->withData('pagarme_attempt', array_replace((array) $hash->data->pagarme_attempt, ['state' => 'uncertain']));
-        $orders = $this->driver->api()->findOrders('invoice_' . $hash->invoices()[0]->invoice_id, $customerId);
+        $code = $hash->data->pagarme_attempt->reference ?? 'invoice_' . $hash->invoices()[0]->invoice_id;
+        $orders = $this->driver->api()->findOrders($code, $customerId);
         $matches = array_values(array_filter($orders['data'] ?? [], fn ($order) =>
             ($order['metadata']['payment_hash'] ?? null) === $hash->hash
-            && ($order['code'] ?? null) === 'invoice_' . $hash->invoices()[0]->invoice_id
+            && ($order['code'] ?? null) === $code
             && ($order['customer']['id'] ?? null) === $customerId));
         if (count($matches) !== 1 || ! empty($orders['paging']['next'])) {
             throw new PaymentFailed(self::IN_PROGRESS, 409);

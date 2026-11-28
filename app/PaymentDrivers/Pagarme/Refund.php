@@ -64,7 +64,7 @@ class Refund
                     throw new ApiException();
                 }
                 $key = hash('sha256', "pagarme:refund:{$payment->company_gateway_id}:{$payment->transaction_reference}:{$before}:{$target}");
-                $intent = ['before' => $before, 'target' => $target, 'key' => $key, 'confirmed' => false];
+                $intent = ['before' => $before, 'target' => $target, 'key' => $key, 'confirmed' => false, 'created_at' => now()->toIso8601String()];
                 $hash->withData('pagarme_refund', $intent);
                 if ($remote === $before) {
                     try {

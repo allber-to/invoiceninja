@@ -252,13 +252,17 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
     await stubControl('/__order?status=pending'); await job(invoice);
     const fields = await portal(invoice, 70);
     await php({ action: 'stale-checkout', invoice: invoice.id, hash: fields.payment_hash });
-    await php({ action: 'delete-marker', invoice: invoice.id, marker });
+    const deleted = await php({ action: 'delete-marker', invoice: invoice.id, marker });
     before = (await events()).length;
     await postPayment(fields);
-    assert.deepEqual((await events()).slice(before).map(event => event.method), ['POST']);
+    assert.equal((await events()).length, before);
+    await stubControl('/__charge?' + new URLSearchParams({ id: deleted.payments[0].reference, status: 'failed', paid_amount: 0 }));
+    await php({ action: 'reconcile', invoice: invoice.id });
+    await postPayment(fields);
+    assert.deepEqual((await events()).slice(before).map(event => event.method), ['GET', 'POST']);
     assert.equal(Number((await state(invoice)).balance), 0);
   }
-  console.log('PASS 008 rodada 3 portal: pagamento/vínculo excluído não bloqueia por PENDING nem por data; uma cobrança legítima do saldo');
+  console.log('PASS 008/009B portal: pagamento/vínculo excluído continua bloqueado; GET confirma falha remota antes de uma nova cobrança do saldo');
 
   const freshPortal = await create(100, { partial: 30 }); await job(freshPortal);
   const freshFields = await portal(freshPortal, 70);
@@ -432,18 +436,24 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
     result = await cron(invoice);
     assert.deepEqual(result.failures, ['cobrança da fatura já em andamento']);
     assert.equal((await events()).length, before);
+    const reference = result.payments[0].reference;
     const deleted = await php({ action: 'delete-marker', invoice: invoice.id, marker: deletion });
     if (deletion === 'admin') {
       assert.equal(Number(deleted.balance), 100);
       assert(deleted.payments.every(payment => payment.is_deleted || payment.pivot_deleted_at));
     }
     result = await cron(invoice);
+    assert.deepEqual(result.failures, ['cobrança da fatura já em andamento']);
+    assert.equal((await events()).length, before);
+    await stubControl('/__charge?' + new URLSearchParams({ id: reference, status: 'failed', paid_amount: 0 }));
+    await php({ action: 'reconcile', invoice: invoice.id });
+    result = await cron(invoice);
     assert.deepEqual(result.failures, []); assert.equal(Number(result.balance), 0);
     const active = result.payments.filter(payment => !payment.is_deleted && !payment.pivot_deleted_at);
     assert.equal(active.length, 1); assert.equal(active[0].status, 4);
     assert.equal(Number(active[0].amount), deletion === 'admin' ? 100 : 70);
-    assert.deepEqual((await events()).slice(before).map(event => event.method), ['POST']);
-    console.log(`PASS 008 rodada 2 PENDING excluído (${deletion}): cron bloqueia antes da exclusão e cobra uma vez depois; pagamento e vínculo excluídos filtrados`);
+    assert.deepEqual((await events()).slice(before).map(event => event.method), ['GET', 'POST']);
+    console.log(`PASS 008/009B PENDING excluído (${deletion}): exclusão mantém bloqueio; GET confirma falha remota, depois cron cobra uma vez`);
   }
 
   await updateClient({ address1: '' });

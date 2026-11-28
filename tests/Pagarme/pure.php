@@ -136,7 +136,7 @@ $hash->data = (object) ['pagarme_currency' => 'BRL', 'amount_with_fee' => 123.45
 $order = Payload::order($hash, 'cus_Test1', ['card_id' => 'card_Test1', 'cvv' => $testCvv, 'billing_address' => $complete['address']], 'ALLBERTO');
 check($order['headers']['Idempotency-Key'] === $hash->hash, 'Order idempotency');
 check($order['body']['items'][0]['amount'] === 12345 && $order['body']['payments'][0]['amount'] === 12345, 'Use amount_with_fee exactly, not fee_total or invoice sum');
-check($order['body']['code'] === 'invoice_INV006' && $order['body']['metadata']['payment_hash'] === $hash->hash, 'Invoice/hash correlation');
+check($order['body']['code'] === $hash->hash && $order['body']['metadata']['payment_hash'] === $hash->hash, 'Invoice/hash correlation');
 check($order['body']['payments'][0]['credit_card'] === ['installments' => 1, 'operation_type' => 'auth_and_capture', 'statement_descriptor' => 'ALLBERTO', 'card_id' => 'card_Test1', 'card' => ['billing_address' => $complete['address'], 'cvv' => $testCvv]], 'One installment, descriptor, card');
 $hash->data = (object) ['pagarme_currency' => 'BRL', 'amount_with_fee' => 0.29, 'invoices' => [(object) ['invoice_id' => 'INV006']]];
 check(Payload::order($hash, 'cus_Test1', ['card_id' => 'card_Test1', 'cvv' => $testCvv, 'billing_address' => $complete['address']], 'ALLBERTO')['body']['payments'][0]['amount'] === 29, 'Rounding cents');

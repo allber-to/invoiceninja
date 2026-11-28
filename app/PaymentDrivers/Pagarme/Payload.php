@@ -154,7 +154,7 @@ class Payload
         return [
             'headers' => ['Idempotency-Key' => $hash->hash],
             'body' => [
-                'code' => $code,
+                'code' => $hash->hash,
                 'currency' => 'BRL',
                 'customer_id' => $customerId,
                 'items' => [['amount' => $cents, 'quantity' => 1, 'code' => $code, 'description' => 'Fatura ' . implode(', ', $invoices)]],

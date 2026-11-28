@@ -48,7 +48,7 @@ class OrderPayment
         }
         if ($amount > (int) round($hash->amount_with_fee() * 100)) {
             $hash->withData('pagarme_attempt', array_replace($attempt, ['state' => 'uncertain', 'charge_id' => $chargeId]));
-            $this->driver->logFailure('order_amount_exceeded', 0);
+            $this->driver->alert('order_amount_exceeded', null, $hash);
             throw new ApiException();
         }
         $hash->withData('pagarme_attempt', $attempt + ['charge_id' => $chargeId, 'amount' => $amount, 'status' => $status]);

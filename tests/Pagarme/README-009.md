@@ -1,8 +1,8 @@
-# Story 009 — Fase A
+# Story 009 — Fases A e B
 
-Base da correção R1: `bd6065aa6`, branch `luizstay/feat-pagarme`. Escopo: critérios 1–7. A aprovação dos CTOs continua pendente.
+Branch `luizstay/feat-pagarme`. Fase A: critérios 1–7, commits `bd6065aa6` e `13f0fa8b4`, aprovada com ressalvas nos pareceres R2. Fase B: critérios 8–11, conciliação, alertas e procedimento CLI, implementada sobre `13f0fa8b4`; ainda depende da revisão dos CTOs.
 
-## Decisões
+## Fase A — decisões aprovadas
 
 A implementação reutiliza `OrderPayment`, `InvoiceLock`, `completePendingPayment`, `deletePayment` e `refundPayment`. Não acrescenta dependências, migrações, fila, cron ou canal de e-mail.
 
@@ -18,7 +18,7 @@ A implementação reutiliza `OrderPayment`, `InvoiceLock`, `completePendingPayme
 - Estorno externo usa o delta entre `canceled_amount` e `Payment.refunded`. Charge `chargedback` confirma a devolução do valor capturado. Aplica pelas faturas em ordem de ID, via `refundPayment`, `gateway_refund=false`, `via_webhook=true`, sem recibo. Replay não gera novo estorno nem alerta. Confirmação tardia do `target` exato de uma intenção do painel, com acumulado local ao menos igual a `before`, não gera alerta 5; acumulado diferente do alvo ou chargeback continua gerando alerta.
 - `PagarmePaymentDriver::alert()` é o único ponto de extensão dos alertas da Fase B. Nesta fase grava somente log 9001: `pending_reversed` (alerta 3), `paid_amount_currency_mismatch` (4) e `external_refund_or_chargeback` (5), além das incompatibilidades que bloqueiam aplicação. Sem e-mail ou deduplicação por hora da Fase B.
 
-## Evidência
+## Evidência da Fase A
 
 Comando completo:
 
@@ -76,7 +76,7 @@ Nomes conferidos na documentação oficial em 28/11/2026:
 
 [Mudanças em Pagamentos](https://docs.pagar.me/docs/pagamentos) informa que o reprocessamento após reprovação pode gerar outra charge no pedido. Esta fase não reaproveita tentativa recusada para aplicar essa nova charge automaticamente; incompatibilidade ou pedido com mais de uma charge exige análise, sem cobrança nova pelo webhook.
 
-## Arquivos e limites
+## Arquivos e limites da Fase A
 
 Core tocado na correção R1: **nenhum**. O diff de core desde `bd6065aa6` é vazio:
 
@@ -98,9 +98,9 @@ O front controller `tests/Pagarme/http.php` é exclusivo do overlay de testes, s
 - A exclusão local de Payment não cancela a charge remota e o webhook não ressuscita pagamento excluído. Conciliação, tentativas órfãs, alertas horários/e-mail e roteiro CLI pertencem à Fase B.
 - Nenhuma mudança de `Kernel.php`, imagem, 010/011, push, PR ou deploy. Sem WHMCS/cPanel/EasyPanel/API real. Testes usam rede Docker interna e stub; a suíte baixa somente o JavaScript público de tokenização e intercepta sua comunicação de cartão.
 
-## Pendências explícitas da Fase B
+## Pendências registradas ao concluir a Fase A
 
-Sem implementação nesta rodada:
+Registro histórico; a implementação da Fase B está descrita abaixo:
 
 - Enviar e-mail aos administradores para `webhook_unmatched_order`, `webhook_ambiguous_order`, `webhook_incompatible_*`, além dos alertas já previstos. Uma charge nova após reprocessamento pode representar dinheiro recebido ainda não registrado localmente.
 - Alertar por e-mail intenção confirmada cujo `target` ainda é maior que `Payment.refunded`, e intenção não confirmada parada. Conferir o acumulado por GET antes de liberar; nunca inferir ausência de estorno pela passagem do tempo.
@@ -113,3 +113,111 @@ Sem implementação nesta rodada:
 `PaymentObserver::$afterCommit = true` é respeitado pelo dispatcher da versão Laravel embarcada (`Illuminate/Events/Dispatcher.php`, métodos `handlerShouldBeDispatchedAfterDatabaseTransactions` e `createCallbackForListenerRunningAfterCommits`). Não depende do `after_commit=false` da conexão de fila: é o observer inteiro que fica aguardando o commit.
 
 A regressão HTTP cadastra assinaturas reais de atualização/exclusão/arquivamento, aponta para o stub interno e injeta um `ArgumentCountError` em `eloquent.saved` depois de `deletePayment()` executar a exclusão nativa. Antes da reentrega: 503, Payment/aplicações/saldos/eventos preservados e zero entregas ao assinante. Depois: 200, FAILED excluído, fatura reaberta, auto-bill desligado; todos os jobs de saída observados executam com nível de transação **0**. Replay não produz novas entregas. Não foi necessário suprimir observers nem mudar o core. A quantidade de avisos no commit válido continua sendo a do fluxo nativo.
+
+## Fase B — conciliação e alertas
+
+Base: `13f0fa8b4`. O comando `pagarme:reconcile` roda a cada hora, pode ser chamado manualmente e só faz GET à Pagar.me. Usa a mesma gravação de `OrderPayment`, o mesmo processamento contábil de `Webhook::apply` e as mesmas travas Redis por fatura, adquiridas em ordem de ID. A trava global do comando cobre chamadas manuais e agendadas; `withoutOverlapping`/`onOneServer` também protegem o agendamento. Não há dependência nem migration nova.
+
+- `uncertain` é consultada; `in_progress` só é tratada como órfã quando a criação tem mais de 30 minutos. Uma resposta paga compatível gera um único Payment; pendente gera/conserva PENDING; reprovação de PENDING reutiliza a reversão transacional aprovada. Uma ausência conclusiva com mais de 30 minutos muda a tentativa para `not_found` e invalida o hash antigo: uma nova tentativa exige novo checkout/hash. Tentativas mais recentes, falhas HTTP, listagens incompletas e referências ambíguas permanecem bloqueadas.
+- Novos pedidos usam `PaymentHash.hash` no `order.code`, além da metadata e da chave de idempotência já existentes. O código do item continua sendo a fatura. O webhook aceita o formato novo e `invoice_<id>` legado. A consulta inicial por fatura é seguida da referência única quando não há um único resultado completo. Pedidos antigos são correlacionados pela metadata em listagem do cliente, limitada a duas páginas; se houver mais páginas, nada é liberado. A API v5 documenta `code`/cliente/paginação, **não** filtro por metadata nem GET por chave de idempotência: [listar pedidos](https://docs.pagar.me/reference/listar-pedidos). Nenhum endpoint fictício foi acrescentado.
+- Charge conhecida é consultada diretamente. Seu 404 não significa que nunca houve captura: mantém o bloqueio. Exclusão local, arquivamento ou vínculo excluído também mantêm o bloqueio no portal e no automático até GET confirmar falha sem captura ou cancelamento integral. Pagamento excluído não é ressuscitado. Essa regra substitui a expectativa antiga da fixture 008 de cobrar imediatamente após a exclusão; os demais contratos da 008 permanecem.
+- Intenção de estorno confirmada com `target > Payment.refunded` gera `refund_incomplete` e exige conferência manual. Intenção não confirmada há mais de 30 minutos gera `refund_stalled` e GET: só é removida quando o acumulado remoto é zero; qualquer valor estornado gera `refund_remote_detected`, mantendo a intenção. Intenção recente não alerta nem é liberada. O novo timestamp fica no JSON existente; intenções anteriores usam `PaymentHash.updated_at`.
+- Falha transacional de reversão persiste `pagarme_reversal_failed` fora do rollback. A conciliação tenta novamente pelo serviço nativo; se repetir a falha, gera `pending_reversal_failed`. O contorno de data da fase A é instalado e restaurado também no CLI. A suíte chama a fábrica numérica do Carbon no CLI da imagem, além de manter as regressões HTTP/FPM e de restauração do resolver.
+
+### Canal e deduplicação
+
+`PagarmePaymentDriver::alert()` continua sendo a entrada única. `Alerts` grava sincronamente pelo `SystemLogger` nativo, tipo **9001**, e usa `NinjaMailer`, os templates nativos e o mailer padrão da aplicação. Envia individualmente ao proprietário e aos administradores ativos da empresa; não envia ao cliente, ao membro comum nem ao vínculo excluído. `MAIL_MAILER=log` é conferido na configuração **e no conteúdo do arquivo de log**, além do evento nativo de entrega.
+
+A chave de deduplicação e os IDs dos destinatários já atendidos ficam no JSON de `system_logs`, sob uma trava Redis. É uma chave por empresa/fatura/situação, sem expiração; se não houver fatura identificável, usa o ID remoto do pedido/charge. O alerta 8 usa empresa/hora UTC, compartilhado entre gateways e faturas. O registro persiste entre processos e limpezas do cache; conservar esses logs é parte da conservação da deduplicação. Um destinatário cuja entrega falha fica pendente; a próxima conciliação retoma a entrega. Alertas emitidos dentro de transação aguardam o commit: rollback não envia e-mail nem consome a chave.
+
+| Alerta | Operação |
+|---|---|
+| 1 | `recurring_auto_bill_disabled` |
+| 2 | `auto_bill_exhausted` |
+| 3 | `pending_reversed` |
+| 4 | `paid_amount_currency_mismatch` |
+| 5 | `external_refund_or_chargeback` |
+| 6 | `auto_bill_small_balance` |
+| 7 | `order_amount_exceeded` |
+| 8 | `credentials_rejected` |
+
+Os alertas 1/2/6 consideram faturas abertas com saldo positivo nas empresas com gateway Pagar.me ativo, mesmo quando ainda não há cartão salvo. `webhook_unmatched_order`, `webhook_ambiguous_order`, `webhook_incompatible_*` e os demais bloqueios de identidade/alocação usam o mesmo canal. O cliente HTTP centraliza o alerta de 401/403, inclusive em portal, automático, cadastro, GET e estorno. Nenhuma mensagem usa exceção remota, corpo bruto, PAN, CVV ou credencial.
+
+### Procedimento CLI para uma fatura
+
+Execute no container/aplicação do backend, com o mesmo banco, Redis e configuração do processo web. Use o ID **numérico da empresa** e o ID **público/hash da fatura** (o da URL/API), não o número comercial da fatura:
+
+```sh
+php artisan pagarme:reconcile --company=1 --invoice=ID_PUBLICO_DA_FATURA
+php artisan schedule:list --no-ansi
+```
+
+Para a execução horária completa ou para restringir a uma empresa:
+
+```sh
+php artisan pagarme:reconcile
+php artisan pagarme:reconcile --company=1
+```
+
+1. Execute o comando direcionado e confira a fatura, o Payment e o log 9001. Código de saída 1 indica falha de consulta/processamento ou comando já em execução; a mensagem é sanitizada. Saída 0 não significa liberação: `uncertain`, `in_progress`, PENDING ou alerta de incompatibilidade continuam exigindo confirmação/conferência.
+2. Para o **500 da exclusão HTTP da 008**, se o pagamento está PENDING e a charge está reprovada/cancelada, o comando faz GET e executa a exclusão/reversão nativa em CLI, sob trava e transação, usando o contorno do resolver. Não é necessário repetir a rota HTTP defeituosa. Se a consulta ainda indicar pagamento em análise ou pago, a fatura permanece bloqueada.
+3. Se o Payment já foi excluído localmente, o comando consulta a charge antes de liberar; pagamento remoto ativo gera `deleted_payment_remote_active`. Não exclua hashes, não altere saldo/refunded, não limpe travas à força e não considere a exclusão local um cancelamento remoto.
+4. Uma tentativa comprovadamente ausente há mais de 30 minutos libera **novo** hash/checkout. A reversão por falha desliga o auto-bill; o administrador confere o alerta e avisa o cliente antes de decidir reativá-lo. Intenção de estorno parcial/confirmada ou qualquer divergência exige conferência contábil, sem reaplicar dinheiro automaticamente.
+
+Esse procedimento resolve os estados previstos nesta fase. Não oferece exclusão forçada de pagamento remoto pago nem estorno remoto via CLI.
+
+### Diff exato do core na Fase B
+
+`Gateway.php` e `InvoiceService.php` não mudaram em relação a `13f0fa8b4`. O único diff de core é:
+
+```diff
+diff --git a/app/Console/Kernel.php b/app/Console/Kernel.php
+index d3042fcae..d949c620c 100644
+--- a/app/Console/Kernel.php
++++ b/app/Console/Kernel.php
+@@ -55,4 +55,5 @@ class Kernel extends ConsoleKernel
+     protected function schedule(Schedule $schedule)
+     {
++        $schedule->command('pagarme:reconcile')->hourly()->withoutOverlapping()->name('pagarme-reconcile')->onOneServer();
+         /* Check for the latest version of Invoice Ninja */
+         $schedule->job(new VersionCheck())->daily();
+```
+
+O overlay de testes inclui esse terceiro arquivo do core e o novo comando. A ADR-007 já prevê essa extensão; não houve mudança de outro arquivo do core.
+
+### Limites preservados
+
+- Lease por fatura de 120 s; trava global de 7200 s. Não cobrem suspensão arbitrária nem duração total irrestrita. A busca legada para após duas páginas para limitar as chamadas dentro da lease. Uma listagem ainda paginada exige conferência manual e nunca libera automaticamente.
+- O core de estorno do painel permanece sem transação abrangente; contabilização parcial somente alerta. Estorno apenas local antes de estorno pelo gateway continua bloqueando o pagamento por divergência de acumulado.
+- O contorno Carbon cobre as rotas Pagar.me e a conciliação CLI, sem corrigir outros caminhos do FPM. A verificação de runtime/imagem/upgrade continua na 010. `Application::terminating` continua tendo as ressalvas de worker/Octane registradas na fase A.
+- A entrega de e-mail e a gravação do destinatário no banco não são uma transação distribuída: morte do processo entre entrega e gravação pode repetir um e-mail; não repete pagamento. Falhas observáveis do mailer são retomadas.
+- A rota pública mantém 1000 requisições/minuto/IP. Webhook forjado com localizador válido ainda pode causar GET autenticado. Sem mudança de rota, rate limit ou assinatura nesta fase.
+- Créditos continuam fora da pré-condição operacional; automático/admin sem CVV e portal com CVV preservados. API real, homologação 011, infraestrutura, push, PR e deploy não foram executados.
+
+### Evidência da Fase B
+
+**Resultado final: 154 PASS, saída 0, aproximadamente 672,24 s (11min12s), em 28/11/2026.** Os PASS são grupos de assertivas. A auditoria final encontrou PAN=0, CVV=0, segredo em texto=0 e corpo bruto=0 nas fontes verificadas; containers e volumes exclusivos removidos.
+
+A saída integral da execução final fica em [`evidence-009b.txt`](evidence-009b.txt), usando o mesmo comando completo reproduzido acima. Os grupos `009B` conferem:
+
+| Critério | Evidência |
+|---|---|
+| 8 | `C8`: incerta e órfã pagas, replay, órfã recente sem GET, ausência após 30 min com novo pagamento no portal, tentativa recente bloqueada; `PENDING sem webhook` e reversão HTTP 503 → CLI. |
+| 9 | `C9 recurring_auto_bill_disabled`, `auto_bill_exhausted`, `auto_bill_small_balance`: log/e-mail e deduplicação entre processos; `C9 negativos`: faturas pagas, avulsas desligadas, duas tentativas e R$ 1 sem alerta. |
+| 10 | `C10 alertas 4/7`: captura excedente sem Payment, alerta/e-mail único; `C10 alerta 8`: 401/403 em mais de uma fatura, uma empresa/hora, renovação na hora seguinte e 400 sem alerta. |
+| 11 | `C11 lista vazia/ambígua`: referência única resolve; referência ainda ambígua bloqueia; `paginação`: consulta legada incompleta para após duas páginas; ausência legada completa e 404 conhecido têm resultados distintos. |
+
+| Alerta | Grupos que verificam emissão, deduplicação e ausência indevida |
+|---|---|
+| 1 | `C9 recurring_auto_bill_disabled` e `C9 negativos` |
+| 2 | `C9 auto_bill_exhausted` e `C9 negativos` |
+| 3 | `alerta 3/reversão`, `PENDING sem webhook` e rollback 009A |
+| 4 | `C10 alertas 4/7`, `C8` pago exato e `009A C7` |
+| 5 | `alerta 5`, `009A C4/C6` e `009A R1 alerta 5` (confirmação tardia do painel sem falso positivo) |
+| 6 | `C9 auto_bill_small_balance` e `C9 negativos` |
+| 7 | `C10 alertas 4/7`, `C8` pago exato e regressões 007/008 de captura excedente/taxa |
+| 8 | `C10 alerta 8` e chamadas bem-sucedidas dos demais cenários |
+
+Uma execução intermediária foi interrompida por um subprocesso CLI sem saída PHP; o harness anterior não preservava seu código/sinal. A captura desses campos foi acrescentada, sem alterar imagem, JIT ou runtime. A causa dessa interrupção não foi determinada e não é atribuída ao defeito do FPM. A execução seguinte voltou a passar pelo mesmo cenário; o resultado integral final é registrado na evidência.
+
+Os grupos adicionais verificam intenções de estorno confirmadas/paradas/recentes; exclusão local com charge ainda paga; destinatários ativos e excluídos; falha e retomada do mailer; e-mails de `webhook_unmatched_order`, `webhook_ambiguous_order` e `webhook_incompatible_attempt/balance` com replay HTTP; trava global do comando; `schedule:list`; conciliação concorrente com o job `AutoBill` do cron, webhook e portal, sem novo POST ou dinheiro duplicado. A auditoria final continua procurando PAN/CVV/segredo e corpo bruto nas tabelas, sessões, respostas e logs.

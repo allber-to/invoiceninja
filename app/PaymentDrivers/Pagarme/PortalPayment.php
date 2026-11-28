@@ -130,6 +130,7 @@ class PortalPayment
         }
         foreach ($invoices as $invoice) {
             $invoice->refresh();
+            Reconcile::guardDeleted($invoice);
             $payments = $invoice->payments()->where('payments.is_deleted', false)->whereNull('paymentables.deleted_at');
             if ((clone $payments)->where('status_id', Payment::STATUS_PENDING)->exists()
                 || PaymentHash::whereHas('fee_invoice', fn ($q) => $q->where('company_id', $invoice->company_id))
@@ -154,7 +155,8 @@ class PortalPayment
         }
         $order = Payload::order($hash, $customerId, $card, (string) $this->driver->company_gateway->getConfigField('statementDescriptor'));
         $api = $this->driver->api();
-        $attempt = ['state' => 'uncertain', 'invoice_ids' => $invoices->pluck('id')->all()];
+        $attempt = ['state' => 'uncertain', 'invoice_ids' => $invoices->pluck('id')->all(),
+            'customer_id' => $customerId, 'reference' => $hash->hash];
         $hash->withData('pagarme_attempt', $attempt);
         try {
             $this->orderStarted = true;

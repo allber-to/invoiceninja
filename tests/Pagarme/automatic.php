@@ -43,7 +43,10 @@ Event::listen(Illuminate\Log\Events\MessageLogged::class, function ($event) use 
         $skipped[] = $event->message;
     }
 });
-Event::listen(Illuminate\Mail\Events\MessageSent::class, function () use (&$deliveries) { $deliveries++; });
+Event::listen(Illuminate\Mail\Events\MessageSent::class, function ($event) use (&$deliveries) {
+    // These legacy assertions count client receipts; 009B separately checks administrator alerts.
+    if (! str_starts_with($event->message->getSubject(), 'Pagar.me:')) { $deliveries++; }
+});
 Event::listen(App\Events\Invoice\InvoiceAutoBillFailed::class, function ($event) use (&$failures) {
     $failures[] = $event->notes;
 });
@@ -57,6 +60,9 @@ if (isset($input['recurrence'])) {
 }
 
 switch ($input['action']) {
+    case 'reconcile':
+        ensure008(Illuminate\Support\Facades\Artisan::call('pagarme:reconcile', ['--company' => (string) $invoice->company_id, '--invoice' => $invoice->hashed_id]) === 0);
+        break;
     case 'setup':
         ensure008($client->getSetting('use_credits_payment') === 'off' && $client->getSetting('use_unapplied_payment') === 'off');
         ensure008(config('pagarme.recurrence_enabled') === false);

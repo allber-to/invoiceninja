@@ -28,6 +28,7 @@ class PagarmePaymentDriver extends BaseDriver implements LivewireMethodInterface
         return new ApiClient(
             (string) $this->company_gateway->getConfigField('secretKey'),
             config('pagarme.api_base_url'),
+            onUnauthorized: fn () => $this->alert('credentials_rejected'),
         );
     }
 
@@ -89,14 +90,9 @@ class PagarmePaymentDriver extends BaseDriver implements LivewireMethodInterface
         return (new \App\PaymentDrivers\Pagarme\Webhook($this))->handle($request);
     }
 
-    public function alert(string $operation, ?Payment $payment = null, ?PaymentHash $hash = null): void
+    public function alert(string $operation, ?Payment $payment = null, ?PaymentHash $hash = null, ?\App\Models\Invoice $invoice = null, ?string $reference = null): void
     {
-        // Phase B adds administrator delivery here; never include remote or request bodies.
-        SystemLogger::dispatch([
-            'operation' => $operation, 'payment_id' => $payment?->id,
-            'invoice_id' => $hash?->fee_invoice_id, 'payment_hash' => $hash?->hash,
-        ], SystemLog::CATEGORY_GATEWAY_RESPONSE, SystemLog::EVENT_GATEWAY_FAILURE,
-            self::SYSTEM_LOG_TYPE, $this->client, $this->company_gateway->company);
+        \App\PaymentDrivers\Pagarme\Alerts::send($this, $operation, $payment, $hash, $invoice, $reference);
     }
 
     public function detach(ClientGatewayToken $token)

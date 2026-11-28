@@ -11,6 +11,7 @@ class ApiClient
         #[\SensitiveParameter] private string $secretKey,
         private string $baseUrl = 'https://api.pagar.me/core/v5',
         private ClientInterface $transport = new Client(),
+        private ?\Closure $onUnauthorized = null,
     ) {}
 
     public function createCustomer(array $customer, ?string $idempotencyKey = null): string
@@ -49,6 +50,13 @@ class ApiClient
         Payload::id($customerId, 'cus');
 
         return $this->request('GET', '/orders?' . http_build_query(['code' => $code, 'customer_id' => $customerId, 'size' => 30]));
+    }
+
+    public function findCustomerOrders(string $customerId, int $page): array
+    {
+        Payload::id($customerId, 'cus');
+
+        return $this->request('GET', '/orders?' . http_build_query(['customer_id' => $customerId, 'size' => 30, 'page' => $page]));
     }
 
     public function getOrder(string $id): array
@@ -111,6 +119,9 @@ class ApiClient
 
         $status = $response->getStatusCode();
         if ($status < 200 || $status >= 300) {
+            if (in_array($status, [401, 403], true) && $this->onUnauthorized) {
+                ($this->onUnauthorized)();
+            }
             throw new ApiException($status);
         }
         if ($status === 204) {

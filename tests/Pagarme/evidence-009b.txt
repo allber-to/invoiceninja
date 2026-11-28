@@ -1,0 +1,285 @@
+Story 009 — Fase B
+Data: 28/11/2026
+Base: 13f0fa8b4, branch luizstay/feat-pagarme
+Comando:
+PLAYWRIGHT_MODULE=/Users/luizgustavoavila/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs python3 -I tests/Pagarme/run.py
+Resultado: 154 PASS (grupos de assertivas), saída 0; duração aproximada 672,24 s (11min12s).
+Runtime original da imagem, sem alteração de vendor/JIT/FPM. API exclusivamente simulada.
+Saída integral da execução final (apenas espaços no fim das linhas removidos):
+
+ Network allberto-pagarme-006_edge Creating
+ Network allberto-pagarme-006_edge Created
+ Network allberto-pagarme-006_backend Creating
+ Network allberto-pagarme-006_backend Created
+ Volume allberto-pagarme-006_app_public Creating
+ Volume allberto-pagarme-006_app_public Created
+ Volume allberto-pagarme-006_app_storage Creating
+ Volume allberto-pagarme-006_app_storage Created
+ Volume allberto-pagarme-006_mysql_data Creating
+ Volume allberto-pagarme-006_mysql_data Created
+ Volume allberto-pagarme-006_redis_data Creating
+ Volume allberto-pagarme-006_redis_data Created
+ Container allberto-pagarme-006-mysql-1 Creating
+ Container allberto-pagarme-006-redis-1 Creating
+ Container allberto-pagarme-006-pagarme-stub-1 Creating
+ Container allberto-pagarme-006-mysql-1 Created
+ Container allberto-pagarme-006-pagarme-stub-1 Created
+ Container allberto-pagarme-006-redis-1 Created
+ Container allberto-pagarme-006-app-1 Creating
+ Container allberto-pagarme-006-app-1 Created
+ Container allberto-pagarme-006-nginx-1 Creating
+ Container allberto-pagarme-006-nginx-1 Created
+ Container allberto-pagarme-006-pagarme-stub-1 Starting
+ Container allberto-pagarme-006-redis-1 Starting
+ Container allberto-pagarme-006-mysql-1 Starting
+ Container allberto-pagarme-006-pagarme-stub-1 Started
+ Container allberto-pagarme-006-redis-1 Started
+ Container allberto-pagarme-006-mysql-1 Started
+ Container allberto-pagarme-006-redis-1 Waiting
+ Container allberto-pagarme-006-mysql-1 Waiting
+ Container allberto-pagarme-006-mysql-1 Healthy
+ Container allberto-pagarme-006-redis-1 Healthy
+ Container allberto-pagarme-006-app-1 Starting
+ Container allberto-pagarme-006-app-1 Started
+ Container allberto-pagarme-006-app-1 Waiting
+ Container allberto-pagarme-006-app-1 Healthy
+ Container allberto-pagarme-006-nginx-1 Starting
+ Container allberto-pagarme-006-nginx-1 Started
+ Container allberto-pagarme-006-mysql-1 Waiting
+ Container allberto-pagarme-006-redis-1 Waiting
+ Container allberto-pagarme-006-pagarme-stub-1 Waiting
+ Container allberto-pagarme-006-app-1 Waiting
+ Container allberto-pagarme-006-nginx-1 Waiting
+ Container allberto-pagarme-006-pagarme-stub-1 Healthy
+ Container allberto-pagarme-006-redis-1 Healthy
+ Container allberto-pagarme-006-mysql-1 Healthy
+ Container allberto-pagarme-006-nginx-1 Healthy
+ Container allberto-pagarme-006-app-1 Healthy
+
+   INFO  Nothing to migrate.
+
+Gateway Pagar.me 9001 disponível; cache invalidado.
+
+   INFO  Configuration cached successfully.
+
+No syntax errors detected in app/Console/Commands/PagarmeEnsureGateway.php
+No syntax errors detected in app/Console/Commands/PagarmeReconcile.php
+No syntax errors detected in app/Console/Kernel.php
+No syntax errors detected in app/Models/Gateway.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/Alerts.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/ApiClient.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/ApiException.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/ApplicationDateResolver.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/CreditCard.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/DeclineReason.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/GatewayRegistration.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/InvoiceLock.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/OrderPayment.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/Payload.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/PortalPayment.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/Reconcile.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/Refund.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/TokenPayment.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/Webhook.php
+No syntax errors detected in app/PaymentDrivers/PagarmePaymentDriver.php
+No syntax errors detected in app/Services/Invoice/InvoiceService.php
+No syntax errors detected in config/pagarme.php
+No syntax errors detected in database/migrations/2026_11_28_000006_add_pagarme_gateway.php
+No syntax errors detected in resources/views/portal/ninja2020/gateways/pagarme/authorize.blade.php
+No syntax errors detected in resources/views/portal/ninja2020/gateways/pagarme/card_fields.blade.php
+No syntax errors detected in resources/views/portal/ninja2020/gateways/pagarme/pay.blade.php
+No syntax errors detected in resources/views/portal/ninja2020/gateways/pagarme/pay_script.blade.php
+No syntax errors detected in resources/views/portal/ninja2020/gateways/pagarme/payment.blade.php
+No syntax errors detected in tests/Pagarme/automatic.php
+No syntax errors detected in tests/Pagarme/http.php
+No syntax errors detected in tests/Pagarme/integration.php
+No syntax errors detected in tests/Pagarme/pure.php
+No syntax errors detected in tests/Pagarme/reconcile.php
+No syntax errors detected in tests/Pagarme/webhook.php
+PASS php -l: 34 arquivos
+PASS getMethods: cartão, refund, token_billing e eventos
+PASS documento, fallback e cliente: endereço só completo, número/complemento preservados quando presentes
+PASS bandeiras abertas saneadas (30 caracteres/unknown); id, final e validade inválidos rejeitados
+PASS HTTP simulado: Basic Auth, TLS, timeouts, idempotência, POST/DELETE e erros sem corpo
+PASS 009A API: GET charge/pedido confere ID; caminho inválido rejeitado; DELETE usa centavos e Idempotency-Key
+PASS pedido em 1x, centavos, descritor, metadata e idempotência; PHP 8.3.36
+PASS 007 R1 descritor: vazio/espaços omitidos; zero preservado; limite de 13 caracteres inclusive com acentos
+PASS 007 payload: token novo sem CVV aberto, salvo exige CVV válido, somente BRL, UF/CEP/país inválidos rejeitados
+PASS 007 recusas: validade, limite, CVV, bloqueio, segurança, modalidade, indisponibilidade e fallback; nunca ecoa texto remoto
+PASS 008 payload: cartão salvo sem CVV, endereço opcional, portal preservado e 401/403 genéricos
+PASS /api/v1/statics: gateway 9001 visível, três credenciais e capacidades
+PASS critério 7: exceção administrativa nativa aceita pelos CTOs; secretKey não impresso nem persistido pela suíte
+PASS config:cache preserva pagarme.api_base_url; fluxo usa somente o stub
+PASS migração aplicada, reexecutada duas vezes, cache invalidado e credenciais preservadas
+PASS trava Redis por fatura: exclusão, liberação após erro e isolamento de empresa
+PASS 008 rodada 3 trava: reentrância pelo dono, isolamento entre Fibers, lease perdido bloqueado e liberação só pelo dono externo
+PASS 009A trava: todas as faturas protegidas, IDs repetidos aceitos sem deadlock, liberação conjunta e lista vazia rejeitada
+PASS 009A R1 ciclo da trava: todas as faturas continuam presas após o driver, término libera todas; falha de aquisição libera só as próprias travas
+PASS 009A R1 data contábil: data original evita fábrica timestamp; meia-noite legada, virada de dia, UTC, horário de verão e ausência preservados
+PASS CSRF: GET/HEAD confirm=405, POST sem CSRF rejeitado (302/mensagem nativa) e token só na query ignorado; zero chamadas ao stub/tokens criados
+PASS cadastro pelo portal: script oficial, somente token ao backend; card_id/customer_id/meta e exibição
+PASS segundo cartão reutiliza customer_id e se torna o único padrão
+PASS remoção pelo portal: DELETE no stub e registro local removido
+PASS falha de DELETE remoto: remoção local preservada e log seguro
+PASS sem CPF/CNPJ: formulário bloqueado e POST direto sem chamada ao stub
+PASS CNPJ alternativo, recusa 412, customer_id persistido e reutilizado na nova tentativa
+PASS Visa, Elo e Amex: bandeiras persistidas e devolvidas na API usada pelo painel
+PASS idempotência do cliente: payload igual mantém chave após 422; cadastro corrigido muda chave; bandeira nova aceita
+PASS erro de tokenização/script indisponível: nenhuma chamada de cadastro ao backend
+PASS 007 C8: origin_charge_id conferido no banco; recadastro preserva origem; transformer nativo mantém sua lista de campos
+PASS 007 C1/C8: cartão novo tokenizado, pedido 1x/12345 centavos/chave=PaymentHash, charge como referência, fatura paga e origem no meta
+PASS 007 C7: CVV ausente das sessões/cache Redis, inclusive após rejeição CSRF
+PASS 007 C2: salvo sem CVV bloqueado no navegador e servidor; CVV inválido rejeitado; com CVV usa card_id e paga
+PASS 007 R1 cartão ausente/incompleto: Payment COMPLETED, fatura paga, tentativa recorded, cartões preservados e log somente operação/status
+PASS 007 R1 cliente recusado: mensagem segura, zero pedidos/tentativa incerta; mesmo hash permite corrigir e pagar
+PASS 007 R1 token malformado: mensagem segura, zero pedidos/tentativa incerta; mesmo hash permite corrigir e pagar
+PASS 007 C3: recusa traduzida por código; fatura aberta, zero pagamentos e sem texto interno
+PASS 007 C4: processing e pending geram Payment PENDING com charge; baixa nativa do saldo confirmada (D2)
+PASS 007 C5: cartão de outro cliente/gateway, gateway trocado, valor e moeda adulterados; zero chamadas ao stub
+PASS 007 C6: dois POST concorrentes, uma chamada de pedido, uma cobrança e um Payment
+PASS 007 D3: duas tentativas concorrentes com hashes diferentes reconferem saldo sob a mesma trava; uma cobrança
+PASS 007 endereço: cadastro incompleto bloqueia formulário; UF/CEP/cidade inválidos bloqueiam POST, zero chamadas
+PASS 007 D4: charge de 10000 em pedido de 12345 gera Payment de 100,00 e saldo de 23,45
+PASS 008 R2 regressão portal: duas intenções de R$ 30 para a mesma fatura de R$ 100; segunda invalidada e saldo preservado em R$ 70
+PASS 007 opção de salvar: always, optin, optout e off respeitados; off ignora store_card adulterado
+PASS 008 R5 regressão portal/taxa: captura igual a amount_with_fee aceita; um centavo acima bloqueia sem Payment nem aplicação de taxa
+PASS 007 D4/taxa: pedido 12545 inclui taxa de 200; captura de 100 gera Payment/aplicação de 1,00 e saldo 124,45
+PASS 007 HTTP 422: recusa segura sem pagamento; novo checkout pode corrigir e tentar novamente
+PASS 008 R4 regressão portal: HTTP 401/403 informa indisponibilidade do serviço sem culpar cartão/cadastro
+PASS 007 D3: HTTP 503 persiste tentativa incerta; novo PaymentHash da mesma fatura não chama o stub
+0   *    * * *  php artisan pagarme:reconcile  Next Due: 22 minutes from now
+PASS 009B agendamento: schedule:list registra pagarme:reconcile a cada hora
+PASS 009B C8: uncertain, órfã >30 min e referência legada recuperam um Payment; replay sem POST ou dinheiro duplicado
+PASS 009B C8 órfã recente: não consulta nem libera antes de 30 min; depois recupera
+PASS 009B C8 não encontrada: >30 min libera nova tentativa de portal; recente permanece bloqueada
+PASS 009B C11 lista vazia/ambígua: consulta code da tentativa, confirma pedido/charge e aplica sem cobrança nova
+PASS 009B C11 lista ambígua: referência também ambígua bloqueia, alerta/e-mail único; consulta posterior resolve
+PASS 009B ausência inconclusiva: referência legada ausente em listagem completa libera; 404 de charge conhecida mantém bloqueio
+PASS 009B C11 paginação: listagem legada incompleta para após duas páginas, alerta e não libera tentativa
+PASS 009B PENDING sem webhook: em análise não alerta; pagamento aprovado conclui; uncertain remoto pendente vira um PENDING
+PASS 009B alerta 3/reversão: HTTP 503 com rollback integral, falha repetida no CLI alerta uma vez; CLI reprocessa e reabre fatura; Carbon/resolver conferidos
+PASS 009B intenções: confirmada parcial alerta; parada faz GET, só libera remoto zero; estorno parcial permanece bloqueado; recente não alerta
+PASS 009B exclusão local/CLI: charge paga continua bloqueada; GET de cancelamento integral libera, sem ressuscitar Payment
+PASS 009B C9 recurring_auto_bill_disabled: log 9001 e MAIL_MAILER=log ao administrador; deduplicação persistente em outro processo
+PASS 009B C9 auto_bill_exhausted: log 9001 e MAIL_MAILER=log ao administrador; deduplicação persistente em outro processo
+PASS 009B C9 auto_bill_small_balance: log 9001 e MAIL_MAILER=log ao administrador; deduplicação persistente em outro processo
+PASS 009B C9 negativos: fatura avulsa desligada, duas tentativas e R$ 1 não alertam; centavos com auto-bill desligado não alertam
+PASS 009B C10 alertas 4/7: valor excedente e moeda divergente sem Payment; log/e-mail uma vez; captura exata sem alerta
+PASS 009B alerta 5: estorno externo contabilizado uma vez, log/e-mail deduplicados e replay sem novo dinheiro
+PASS 009B C10 alerta 8: 401/403 uma vez por empresa/hora, renova na hora seguinte; 400 não alerta
+PASS 009B entrega: falha do mailer mantém destinatário pendente; próxima conciliação envia sem duplicar log ou e-mail
+PASS 009B alertas herdados: unmatched_order, ambiguous_order e incompatible_attempt/balance com e-mail e deduplicação após replay HTTP
+PASS 009B sobreposição: trava global impede segunda conciliação inclusive por CLI
+PASS 009B destinatários: proprietário e administrador ativos recebem uma vez; membro comum e vínculo excluído não recebem
+PASS 009B concorrência: conciliação × job do cron AutoBill × webhook × portal sob trava da fatura, um Payment e R$ 123,45 uma vez
+PASS 009A C1: status/valor/moeda forjados não alteram PENDING; desconhecido e ID inválido sem API; GET 503 sem efeito e 404 ignorado; resposta sem corpo refletido
+PASS 009A eventos: os 15 nomes oficiais registrados consultam a charge; nenhum nome substitui o estado remoto, inclusive antifraude e os dois chargebacks
+PASS 009A C3: aprovação conclui PENDING uma vez; reprovação/falha/cancelamento excluem pelo serviço nativo, marcam FAILED, reabrem a fatura, desligam auto-bill e gravam um log 9001
+PASS 009A C2/C7: captura após desconexão sem Payment recuperada pela metadata; webhooks concorrentes e replay produzem um Payment, saldo zero e nenhum novo POST de cobrança
+PASS 009A C7: valor menor/maior e moeda divergente não aplicam e geram alerta 4; tentativa incompatível e cliente remoto diferente também bloqueiam
+PASS 009A C4/C6: painel estorna parcial e restante total por DELETE; webhook do mesmo estorno não altera valor, saldo ou contador e não gera alerta externo
+PASS 009A C4 erro: HTTP 422/503 e resposta sem confirmação respondem 422 com mensagem segura no campo invoices do React; pagamento e fatura permanecem sem estorno
+PASS 009A C5: timeout real de 20 s consulta GET; só confirma com canceled_amount correto; sem confirmação não aplica e repetição usa a mesma Idempotency-Key
+PASS 009A C6: estorno externo parcial/total e ambos os eventos de chargeback refletem apenas o delta via refundPayment/via_webhook e geram alerta 5 sem duplicação
+PASS 009A concorrência: webhook e outro estorno bloqueados entre confirmação remota e gravação nativa; depois da gravação, replay sem dupla contagem
+PASS 009A estorno incerto: devolução externa intermediária não autoriza nova chave para o mesmo total; nenhuma segunda chamada DELETE e aplicação apenas do delta confirmado
+PASS 009A R1 alerta 5: intenção do painel confirmada só por webhook não é externa; delta além do alvo gera alerta
+PASS 009A R1 concorrência painel × painel: Payments 50+50; pausa após retorno do driver; estornos 10+20, saldo 30, pago 70, cliente e aplicações consistentes
+PASS 009A R1 concorrência painel × webhook: Payments 50+50; pausa após retorno do driver; estornos 10+20, saldo 30, pago 70, cliente e aplicações consistentes
+PASS 009A R1 React/Playwright: tela real de reembolso, recusa no stub, erro visível 422, sem reload/logout, token preservado e consulta autenticada 200
+PASS 009A R1 PENDING HTTP sem evento prévio: ArgumentCountError injetado após exclusão nativa reverte tudo e responde 503; zero avisos antes do commit; reentrega conclui e replay não repete
+PASS 009A R1 PENDING HTTP com evento prévio: ArgumentCountError injetado após exclusão nativa reverte tudo e responde 503; zero avisos antes do commit; reentrega conclui e replay não repete
+PASS 008 pré-condições: créditos e pagamentos não aplicados desligados; flag de recorrência false; dois cartões, um padrão
+PASS 008 C1: SendRecurring emite Enviada; AutoBillCron → AutoBill cobra no cartão padrão sem CVV; paga; segundo cron não cobra
+PASS 008 C2: POST /api/v1/invoices/bulk action=auto_bill; Payment COMPLETED, fatura paga e log 9001, sem CVV
+PASS 008 C3: dois processos Docker simultâneos executam AutoBill real; uma chamada, um Payment; perdedor registra log sem hash nem tentativa consumida
+PASS 008 rodada 3 job perdedor e serviço direto: trava ocupada retorna sem exceção, PaymentHash, aviso ou API; auto_bill_tries permanece zero e há log
+PASS 008 rodada 3 50/100: dois jobs concorrentes, uma cobrança de R$ 50, saldo R$ 50 e apenas um hash
+PASS 008 C3 recusa concorrente: trava sem espera impede que o perdedor tente novamente após a recusa rápida do vencedor
+PASS 008 R2 parcial desatualizada: dois jobs preparam R$ 30 em fatura de R$ 100; ambas as ordens de execução cobram só uma parcial; intenção nova pode cobrar R$ 70
+PASS 008 rodada 3 hash tardio 30/100: job suspenso antes do INSERT mantém a trava; concorrente não calcula nem incrementa; retomada cobra uma vez
+PASS 008 rodada 3 hash tardio 50/100: job suspenso antes do INSERT mantém a trava; concorrente não calcula nem incrementa; retomada cobra uma vez
+PASS 008 rodada 3 cobrança legítima: após o job terminar, nova intenção calcula o saldo de R$ 70 ou R$ 50; integral e recorrente preservadas em C1/C2
+PASS 008 rodada 4 AutoBill 30/100 × portal nas duas ordens: um POST, um Payment, saldo correto; perdedor automático sem hash nem incremento de auto_bill_tries e com log
+PASS 008 rodada 4 TriggeredActions 30/100 × portal nas duas ordens: um POST, um Payment, saldo correto; perdedor automático sem hash nem incremento de auto_bill_tries e com log
+PASS 008 rodada 4 PaymentSchedule 30/100 × portal nas duas ordens: um POST, um Payment, saldo correto; perdedor automático sem hash nem incremento de auto_bill_tries e com log
+PASS 008 rodada 4 AutoBill 50/100 × portal nas duas ordens: um POST, um Payment, saldo correto; perdedor automático sem hash nem incremento de auto_bill_tries e com log
+PASS 008 rodada 4 TriggeredActions 50/100 × portal nas duas ordens: um POST, um Payment, saldo correto; perdedor automático sem hash nem incremento de auto_bill_tries e com log
+PASS 008 rodada 4 PaymentSchedule 50/100 × portal nas duas ordens: um POST, um Payment, saldo correto; perdedor automático sem hash nem incremento de auto_bill_tries e com log
+PASS 008 rodada 4 intenção tardia portal 30/100: InstantPayment calcula, AutoBill paga, hash é INSERTado depois com relógio real; processamento pede reabertura sem API
+PASS 008 rodada 4 intenção tardia portal 50/100: InstantPayment calcula, AutoBill paga, hash é INSERTado depois com relógio real; processamento pede reabertura sem API
+PASS 008 rodada 3 exclusão job × portal (automático primeiro): mesma trava, uma cobrança de R$ 50 e saldo R$ 50, sem deadlock
+PASS 008 rodada 3 exclusão job × portal (portal primeiro): mesma trava, uma cobrança de R$ 50 e saldo R$ 50, sem deadlock
+PASS 008 rodada 3 automático → portal: checkout aberto antes da parcial bloqueado por invalidação; zero chamadas
+PASS 008 rodada 3 automático → portal: checkout aberto antes da parcial bloqueado por data anterior ao último pagamento, sem marca de invalidação; zero chamadas
+PASS 008 rodada 3 automático → portal: parcial processing/pending já recorded bloqueia novo checkout do saldo, sem API
+PASS 008/009B portal: pagamento/vínculo excluído continua bloqueado; GET confirma falha remota antes de uma nova cobrança do saldo
+PASS 008 rodada 4 janela fixa: pagamento exatamente 120 s antes do hash bloqueia o checkout sem API; PENDING/incerto e exclusões preservados
+PASS 008 rodada 3 precisão temporal: hash anterior ao Payment, inclusive no mesmo segundo, bloqueia sem API; intenção posterior à janela de 120 s pode cobrar R$ 70
+PASS 008 rodada 3 portal → automático: parcial PENDING do portal bloqueia o job, sem chamada ao stub
+PASS 008 rodada 3 tentativa incerta (automático): novo checkout bloqueado sem Payment nem chamada à API
+PASS 008 rodada 3 tentativa incerta (portal): novo checkout bloqueado sem Payment nem chamada à API
+PASS 008 transporte disconnect=1: uma repetição com mesma Idempotency-Key; uma captura e um Payment
+PASS 008 transporte timeout=true: uma repetição com mesma Idempotency-Key; uma captura e um Payment
+PASS 008 C4 bloqueio: duas falhas de rede deixam tentativa incerta sem Payment; próximo cron consulta e não faz novo POST
+PASS 008 C4 resolução: GET por código/cliente + metadata do hash encontra captura anterior; registra Payment sem novo pedido
+PASS 008 R1 repetição: desconexão + HTTP 302/400/401/403/404/412/422/429/500/503 mantém uncertain sem Payment/aviso; próximo cron faz só GET e recupera captura
+PASS 008 R1 recusa definitiva: após desconexão, charge failed em resposta 2xx permite declined e aviso
+PASS 008 C4 análise: consulta resolve tentativa incerta em Payment PENDING; nenhum novo POST, inclusive no cron seguinte
+PASS 008 timeout repetido: dois prazos HTTP de 20 s esgotados, mesma chave, tentativa incerta e nenhum Payment
+PASS 008 worker interrompido: tentativa in_progress sem resultado também bloqueia; consulta vazia não autoriza nova cobrança
+PASS 008 C5: recusa mantém fatura Enviada/aberta; motivo seguro, sendFailureMail executado, log 9001 e tentativa consumida
+PASS 008 rodada 2 replay: hash recusado executado mais duas vezes mantém contador 1; attempt_consumed true só na primeira falha, sem nova chamada ao stub
+PASS 008 D5: três recusas desligam auto-bill pelo core; nenhum Payment
+PASS 008 C6: processing e pending criam Payment PENDING; saldo zero e contador zerado; cron seguinte não cobra
+PASS 008 R3 parcial em análise: processing/pending de R$ 30 deixa R$ 70; vencimento atingido e cron bloqueado sem chamada à API
+PASS 008/009B PENDING excluído (admin): exclusão mantém bloqueio; GET confirma falha remota, depois cron cobra uma vez
+PASS 008/009B PENDING excluído (payment): exclusão mantém bloqueio; GET confirma falha remota, depois cron cobra uma vez
+PASS 008/009B PENDING excluído (pivot): exclusão mantém bloqueio; GET confirma falha remota, depois cron cobra uma vez
+PASS 008 endereço: ausente ou inválido é omitido; cobrança concluída e aviso no log; endereço válido enviado
+PASS 008 D6: flag ligada usa recurrence_cycle=subsequent e origem do meta; desligada omite ambos
+PASS 008 emissão: SendRecurring com auto_bill_date=on_send_date cobra e paga antes do vencimento, sem CVV
+PASS 008 valor capturado: pedido 12345 com paid_amount=10000 gera Payment de 100,00 e saldo de 23,45
+PASS 008 R4 401/403: serviço indisponível, status só no log; zero Payment, retentativa ou aviso ao cliente, inclusive replay do hash
+PASS 008 R5 captura excedente: um centavo acima de amount_with_fee mantém uncertain, log e saldo intacto; consulta também rejeita sem Payment
+PASS 008 R6 fatura paga/saldo alterado: mensagem própria, sem chamada remota; replay sem tentativa do core não marca consumo
+PASS 008 R7 consumo: sucesso, recuperação, endereço omitido e transporte não marcam tentativa consumida; saída de falha real marca
+PASS 008 D6 sem origem: flag ligada bloqueia antes da API; não inventa referência
+PASS chave primária composta na 000006; duas reexecuções preservam clientes existentes
+PASS busca em todas as tabelas e logs: PAN=0, CVV=0, segredo em texto=0, corpo bruto de webhook=0; credencial criptografada
+PASS logs de falha tipo 9001 e referência remota persistente
+PASS busca em logs dos containers e respostas do portal: PAN=0, CVV=0, segredo=0
+PASS integração real local; 14 tokenizações interceptadas, zero chamadas à API externa
+ Container allberto-pagarme-006-pagarme-stub-1 Stopping
+ Container allberto-pagarme-006-nginx-1 Stopping
+ Container allberto-pagarme-006-nginx-1 Stopped
+ Container allberto-pagarme-006-nginx-1 Removing
+ Container allberto-pagarme-006-nginx-1 Removed
+ Container allberto-pagarme-006-app-1 Stopping
+ Container allberto-pagarme-006-pagarme-stub-1 Stopped
+ Container allberto-pagarme-006-pagarme-stub-1 Removing
+ Container allberto-pagarme-006-pagarme-stub-1 Removed
+ Container allberto-pagarme-006-app-1 Stopped
+ Container allberto-pagarme-006-app-1 Removing
+ Container allberto-pagarme-006-app-1 Removed
+ Container allberto-pagarme-006-redis-1 Stopping
+ Container allberto-pagarme-006-mysql-1 Stopping
+ Container allberto-pagarme-006-redis-1 Stopped
+ Container allberto-pagarme-006-redis-1 Removing
+ Container allberto-pagarme-006-redis-1 Removed
+ Container allberto-pagarme-006-mysql-1 Stopped
+ Container allberto-pagarme-006-mysql-1 Removing
+ Container allberto-pagarme-006-mysql-1 Removed
+ Network allberto-pagarme-006_backend Removing
+ Volume allberto-pagarme-006_redis_data Removing
+ Volume allberto-pagarme-006_mysql_data Removing
+ Volume allberto-pagarme-006_app_storage Removing
+ Volume allberto-pagarme-006_app_public Removing
+ Network allberto-pagarme-006_edge Removing
+ Volume allberto-pagarme-006_redis_data Removed
+ Volume allberto-pagarme-006_app_storage Removed
+ Volume allberto-pagarme-006_app_public Removed
+ Volume allberto-pagarme-006_mysql_data Removed
+ Network allberto-pagarme-006_backend Removed
+ Network allberto-pagarme-006_edge Removed
+PASS limpeza: containers e volumes exclusivos da story removidos

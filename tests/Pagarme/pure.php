@@ -131,6 +131,14 @@ $newCard = ['card_token' => 'token_New', 'billing_address' => $complete['address
 $newOrder = Payload::order($hash, 'cus_Test1', $newCard, 'ALLBERTO');
 check($newOrder['body']['payments'][0]['credit_card']['card_token'] === 'token_New', 'New card token');
 check(! isset($newOrder['body']['payments'][0]['credit_card']['card']['cvv']), 'New card must not expose CVV');
+foreach (['' => null, '   ' => null, '0' => '0', ' ALLBERTO ' => 'ALLBERTO',
+    'ABCDEFGHIJKLM' => 'ABCDEFGHIJKLM', 'ABCDEFGHIJKLMNO' => 'ABCDEFGHIJKLM',
+    'ÁÉÍÓÚÇÃÕÂÊÎÔÛXYZ' => 'ÁÉÍÓÚÇÃÕÂÊÎÔÛ'] as $descriptor => $expected) {
+    $creditCard = Payload::order($hash, 'cus_Test1', $newCard, (string) $descriptor)['body']['payments'][0]['credit_card'];
+    check($expected === null ? ! array_key_exists('statement_descriptor', $creditCard)
+        : $creditCard['statement_descriptor'] === $expected, 'Optional descriptor limited to 13 characters');
+}
+echo "PASS 007 R1 descritor: vazio/espaços omitidos; zero preservado; limite de 13 caracteres inclusive com acentos\n";
 foreach ([null, '', '12', '12345', ['invalid']] as $invalid) {
     rejects(fn () => Payload::order($hash, 'cus_Test1', ['card_id' => 'card_Test1', 'cvv' => $invalid, 'billing_address' => $complete['address']], 'ALLBERTO'), InvalidArgumentException::class);
 }

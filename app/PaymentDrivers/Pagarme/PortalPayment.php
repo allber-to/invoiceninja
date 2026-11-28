@@ -16,6 +16,8 @@ class PortalPayment
 {
     private const UNCERTAIN = 'Este pagamento aguarda confirmação. Não tente pagar novamente; entre em contato com o suporte.';
 
+    private bool $orderStarted = false;
+
     public function __construct(private PagarmePaymentDriver $driver) {}
 
     public function viewData(array $data): array
@@ -41,6 +43,7 @@ class PortalPayment
 
     public function pay(Request $request)
     {
+        $this->orderStarted = false;
         $input = array_intersect_key($request->post(), array_flip(['company_gateway_id', 'payment_hash', 'payment_method_id', 'amount_with_fee', 'currency', 'token', 'pagarmetoken', 'password', 'store_card']));
         // Never let framework error handling flash or report card data from this driver.
         $request->request->replace([]);
@@ -98,9 +101,13 @@ class PortalPayment
             return redirect()->route('client.payments.show', ['payment' => $payment->hashed_id]);
         } catch (\Throwable $exception) {
             $this->driver->logFailure('portal_payment', (int) $exception->getCode());
-            $message = $exception instanceof \InvalidArgumentException ? $exception->getMessage()
-                : ($exception instanceof \Illuminate\Contracts\Cache\LockTimeoutException
-                    ? 'Já existe um pagamento em andamento. Aguarde a confirmação.' : self::UNCERTAIN);
+            $message = match (true) {
+                $exception instanceof \InvalidArgumentException => $exception->getMessage(),
+                $exception instanceof \Illuminate\Contracts\Cache\LockTimeoutException => 'Já existe um pagamento em andamento. Aguarde a confirmação.',
+                $this->orderStarted => self::UNCERTAIN,
+                $exception instanceof ApiException => $exception->getMessage(),
+                default => 'Não foi possível iniciar o pagamento. Tente novamente.',
+            };
 
             return redirect()->route('client.invoices.index')->withErrors($message);
         }
@@ -143,10 +150,12 @@ class PortalPayment
                 ->block(5, fn () => $helper->customerId($customer));
         }
         $order = Payload::order($hash, $customerId, $card, (string) $this->driver->company_gateway->getConfigField('statementDescriptor'));
+        $api = $this->driver->api();
         $attempt = ['state' => 'uncertain', 'invoice_ids' => $invoices->pluck('id')->all()];
         $hash->withData('pagarme_attempt', $attempt);
         try {
-            $response = $this->driver->api()->createOrder($order);
+            $this->orderStarted = true;
+            $response = $api->createOrder($order);
         } catch (ApiException $exception) {
             if (in_array($exception->getCode(), [400, 401, 403, 404, 412, 422], true)) {
                 $message = 'Não foi possível processar o pagamento. Confira seu cadastro e cartão ou entre em contato com o suporte.';
@@ -175,7 +184,7 @@ class PortalPayment
         }
         $hash->withData('pagarme_attempt', $attempt + ['charge_id' => $chargeId, 'amount' => $amount, 'status' => $status]);
 
-        return DB::transaction(function () use ($hash, $amount, $chargeId, $status, $charge, $saved, $input, $helper, $customerId, $attempt) {
+        $payment = DB::transaction(function () use ($hash, $amount, $chargeId, $status, $attempt) {
             // Native allocation adds the entire fee; offset its unpaid portion in the net allocation.
             $remaining = $amount;
             $allocations = $hash->invoices();
@@ -186,13 +195,6 @@ class PortalPayment
                 $remaining -= $cents;
             }
             $hash->withData('invoices', $allocations);
-            $policy = $this->driver->company_gateway->token_billing;
-            $save = $policy === 'always' || (in_array($policy, ['optin', 'optout'], true) && ($input['store_card'] ?? false) === true);
-            if (! $saved && $save) {
-                $token = Payload::card($charge['last_transaction']['card'] ?? []);
-                $token['payment_meta']->origin_charge_id = $chargeId;
-                $helper->persistCard($token, $customerId);
-            }
             $payment = $this->driver->createPayment([
                 'amount' => $amount / 100, 'transaction_reference' => $chargeId,
                 'gateway_type_id' => GatewayType::CREDIT_CARD, 'payment_type' => PaymentType::CREDIT_CARD_OTHER,
@@ -202,5 +204,18 @@ class PortalPayment
 
             return $payment;
         });
+        $policy = $this->driver->company_gateway->token_billing;
+        $save = $policy === 'always' || (in_array($policy, ['optin', 'optout'], true) && ($input['store_card'] ?? false) === true);
+        if (! $saved && $save) {
+            try {
+                $token = Payload::card($charge['last_transaction']['card'] ?? []);
+                $token['payment_meta']->origin_charge_id = $chargeId;
+                $helper->persistCard($token, $customerId);
+            } catch (\Throwable $exception) {
+                $this->driver->logFailure('portal_save_card', (int) $exception->getCode());
+            }
+        }
+
+        return $payment;
     }
 }

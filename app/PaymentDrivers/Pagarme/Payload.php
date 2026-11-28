@@ -146,6 +146,7 @@ class Payload
             throw new \InvalidArgumentException('O valor do pedido deve ser de pelo menos um centavo.');
         }
         $code = 'invoice_' . $invoices[0];
+        $descriptor = mb_substr(trim($descriptor), 0, 13);
 
         return [
             'headers' => ['Idempotency-Key' => $hash->hash],
@@ -156,7 +157,8 @@ class Payload
                 'items' => [['amount' => $cents, 'quantity' => 1, 'code' => $code, 'description' => 'Fatura ' . implode(', ', $invoices)]],
                 'payments' => [[
                     'payment_method' => 'credit_card', 'amount' => $cents,
-                    'credit_card' => ['installments' => 1, 'operation_type' => 'auth_and_capture', 'statement_descriptor' => $descriptor,
+                    'credit_card' => ['installments' => 1, 'operation_type' => 'auth_and_capture',
+                        ...($descriptor !== '' ? ['statement_descriptor' => $descriptor] : []),
                         $source => $card[$source], 'card' => $details],
                 ]],
                 'metadata' => ['invoice_ids' => implode(',', $invoices), 'payment_hash' => $hash->hash],

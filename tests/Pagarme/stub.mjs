@@ -31,7 +31,7 @@ http.createServer(async (req, res) => {
   if (!req.headers.authorization?.startsWith('Basic ')) return send(401);
   if (req.method === 'POST' && url.pathname === '/core/v5/customers') {
     event.idempotencyKey = req.headers['idempotency-key'];
-    if (failCustomer) { failCustomer = false; return send(422); }
+    if (failCustomer) { failCustomer = false; return send(422, { message: 'Untrusted customer rejection details' }); }
     if (!body.document || !body.type) return send(422);
     customers++;
     return send(200, { id: `cus_Stub${customers}` });
@@ -71,6 +71,8 @@ http.createServer(async (req, res) => {
         card: { id: card.card_id || `card_Order${orders}`, brand: 'Visa', last_four_digits: '1111', exp_month: 12, exp_year: 2030,
           untrusted_field: 'must not persist' } },
     }] };
+    if (mode.card === 'missing') delete result.charges[0].last_transaction.card;
+    if (mode.card === 'incomplete') delete result.charges[0].last_transaction.card.last_four_digits;
     orderResponses.set(key, result);
     return send(200, result);
   }

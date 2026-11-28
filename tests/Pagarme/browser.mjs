@@ -385,6 +385,56 @@ try {
   assert.equal(savedOrder.cardId, savedToken.token); assert(savedOrder.cvvMatched && !savedOrder.cardToken);
   console.log('PASS 007 C2: salvo sem CVV bloqueado no navegador e servidor; CVV inválido rejeitado; com CVV usa card_id e paga');
 
+  for (const card of ['missing', 'incomplete']) {
+    const invoice = await createInvoice(); await checkout(invoice);
+    const fields = { ...await paymentFields(), pagarmetoken: 'token_CardFailure' };
+    const beforeTokens = await listTokens(first);
+    const beforeLogs = JSON.parse(php('portal-state', fields.payment_hash)).logs.length;
+    await stubControl(`/__order?card=${card}`);
+    const result = await postPayment(fields);
+    assert(!result.includes('aguarda confirmação'));
+    const recorded = await payments(invoice);
+    assert.equal(recorded.length, 1);
+    assert.equal(String(recorded[0].status_id), '4');
+    assert.equal(Number(recorded[0].amount), 123.45);
+    assert.equal(String((await invoiceState(invoice)).status_id), '4');
+    assert.equal(Number((await invoiceState(invoice)).balance), 0);
+    assert.deepEqual(await listTokens(first), beforeTokens);
+    const persisted = JSON.parse(php('portal-state', fields.payment_hash));
+    assert.equal(persisted.attempt.state, 'recorded');
+    assert.equal(persisted.attempt.charge_id, recorded[0].transaction_reference);
+    assert.equal(persisted.logs.length, beforeLogs + 1);
+    assert.deepEqual(persisted.logs.at(-1), { operation: 'portal_save_card', http_status: 0 });
+  }
+  console.log('PASS 007 R1 cartão ausente/incompleto: Payment COMPLETED, fatura paga, tentativa recorded, cartões preservados e log somente operação/status');
+
+  for (const [failure, document] of [['customer', '111.444.777-35'], ['token', '935.411.347-80']]) {
+    const client = await createClient(`Story007Retry${failure}`, document);
+    await api(`clients/${client.id}`, 'PUT', { address1: '100, Rua Teste', city: 'São Paulo', state: 'SP', postal_code: '01001-000',
+      settings: { currency_id: String(brl.id), language_id: String(pt.id), client_online_payment_notification: false } });
+    const invoice = await createInvoice(client); await checkout(invoice, client);
+    const fields = { ...await paymentFields(), pagarmetoken: 'token_Retry' };
+    const before = await state();
+    if (failure === 'customer') await stubControl('/__fail-customer');
+    const result = await postPayment({ ...fields, pagarmetoken: failure === 'token' ? 'malformed' : fields.pagarmetoken });
+    assert(result.includes(failure === 'customer' ? 'A Pagar.me recusou o cadastro. Confira os dados do cartão e do cliente.'
+      : 'Não foi possível concluir a operação na Pagar.me. Tente novamente mais tarde.'));
+    assert(!result.includes('aguarda confirmação') && !result.includes('Untrusted customer rejection details'));
+    const after = await state();
+    assert.equal(after.orders, before.orders);
+    assert.equal(after.events.length, before.events.length + (failure === 'customer' ? 1 : 0));
+    assert.equal(after.customers, before.customers);
+    assert.equal((await payments(invoice)).length, 0);
+    assert.equal(Number((await invoiceState(invoice)).balance), 123.45);
+    assert.equal(JSON.parse(php('portal-state', fields.payment_hash)).attempt, null);
+    await postPayment(fields);
+    assert.equal((await state()).orders, before.orders + 1);
+    assert.equal((await payments(invoice)).length, 1);
+    assert.equal(Number((await invoiceState(invoice)).balance), 0);
+    assert.equal(JSON.parse(php('portal-state', fields.payment_hash)).attempt.state, 'recorded');
+    console.log(`PASS 007 R1 ${failure === 'customer' ? 'cliente recusado' : 'token malformado'}: mensagem segura, zero pedidos/tentativa incerta; mesmo hash permite corrigir e pagar`);
+  }
+
   const declinedInvoice = await createInvoice();
   await checkout(declinedInvoice);
   await stubControl('/__order?status=failed');

@@ -25,6 +25,16 @@ function verify(bool $condition, string $message): void
 }
 
 $mode = $argv[1] ?? 'checks';
+if ($mode === 'portal-state') {
+    $hash = App\Models\PaymentHash::where('hash', stream_get_contents(STDIN))->firstOrFail();
+    echo json_encode([
+        'attempt' => $hash->data->pagarme_attempt ?? null,
+        'logs' => DB::table('system_logs')->where('type_id', 9001)->where('client_id', $hash->fee_invoice->client_id)
+            ->orderBy('id')->pluck('log')->map(fn ($log) => json_decode($log, true))->all(),
+    ], JSON_THROW_ON_ERROR);
+    exit;
+}
+
 if ($mode === 'origin') {
     $input = json_decode(stream_get_contents(STDIN), true, flags: JSON_THROW_ON_ERROR);
     $payment = App\Models\Payment::where('transaction_reference', $input['charge'])->firstOrFail();

@@ -1,6 +1,14 @@
 # Story 007 — pagamento pelo portal
 
-Implementação sobre `35da6735d`, na branch `luizstay/feat-pagarme`. Suíte completa executada com **exit 0**, **44 linhas PASS**, sem erros/avisos na saída final. Revisão de Fable e homologação real continuam pendentes. [Saída integral](evidence-007.txt).
+Implementação original `0168183`, sobre `35da6735d`, na branch `luizstay/feat-pagarme`. A execução original teve **exit 0** e **44 linhas PASS** ([saída integral](evidence-007.txt)). Os pareceres Fable/Astra da rodada 1 aprovaram com ressalvas; as três correções obrigatórias do Fable estão descritas abaixo. Homologação real permanece na 011.
+
+## Correções da rodada 1
+
+1. `PortalPayment` confirma a transação do Payment e da baixa da fatura antes de salvar o cartão. Falhas na leitura/persistência do cartão geram apenas log seguro de `portal_save_card` com status, sem corpo remoto. Os casos `paid` com cartão ausente ou incompleto verificam Payment COMPLETED, fatura PAID/saldo zero, tentativa `recorded`, cartões existentes preservados e conteúdo exato do log.
+2. O tratamento de erro distingue se a chamada de `createOrder` foi iniciada, independentemente de um rollback local: antes do pedido, `ApiException` apresenta sua mensagem segura e não cria tentativa incerta. Cliente recusado com HTTP 422 e token malformado verificam zero pedidos, saldo intacto, ausência de tentativa persistida e sucesso ao corrigir e reenviar o mesmo hash. O teste existente de HTTP 503 após o pedido continua exigindo bloqueio por tentativa incerta.
+3. `Payload::order()` remove espaços nas extremidades, omite `statement_descriptor` vazio e limita a 13 caracteres com `mb_substr`. O teste unitário cobre vazio, espaços, valor `0`, descritor curto, exatamente 13, excesso e caracteres acentuados.
+
+Validação final em 28/11/2026: suíte completa com **exit 0 e 48 linhas PASS**, incluindo os quatro novos grupos `PASS 007 R1`. [Saída integral da correção](evidence-007-r1.txt). Auditorias de banco, logs, sessões e respostas sem PAN/CVV/chave em texto claro; 14 tokenizações interceptadas, zero chamadas à API real e limpeza dos recursos Docker concluída. `git diff --check` e sintaxe Node também aprovados. Nenhuma alteração adicional no core.
 
 ## Reprodução e evidência
 
@@ -42,17 +50,17 @@ Complementares: `git diff --check`, `node --check tests/Pagarme/browser.mjs` e `
 - Cartão novo: `credit_card.card_token`, com CVV dentro do token; cartão salvo: `credit_card.card_id` e `credit_card.card.cvv`. Endereço fica em `credit_card.card.billing_address`. Captura imediata, uma parcela, BRL e idempotência pelo hash original.
 - O CVV do cartão salvo usa o campo **`password` no POST ao portal**, aproveitando a exclusão nativa de flash em erros de CSRF/validação antes de alcançar o driver. É mapeado apenas em memória para `card.cvv`; o driver limpa os parâmetros do Request antes dos efeitos. Não é senha de autenticação. Parâmetros sensíveis de payload/transporte recebem `SensitiveParameter`; exceções remotas são substituídas e nunca encadeadas/logadas com o corpo.
 - Travas por empresa/fatura, adquiridas por ID crescente, e nova leitura do saldo. Antes de enviar o pedido, `pagarme_attempt` é persistido no hash como `uncertain`, com os IDs das faturas. Resultado confirmado vira `recorded`; recusa definitiva vira `declined`. Não se guarda token de navegador, CVV, PAN nem resposta bruta. Resposta bem formada guarda só referência da charge, valor e status; recusa guarda mensagem previamente traduzida.
-- A criação local de cartão/Payment e a baixa da fatura ficam na mesma transação. A alocação nativa usa os valores ajustados ao montante efetivamente recebido; excesso permanece não aplicado. `paid_amount` prevalece em `paid`, com alternativa no `amount` da charge; nos pendentes, usa-se `amount` da charge.
+- A criação local do Payment e a baixa da fatura ficam na mesma transação. Depois do commit, o cartão é salvo em transação própria; falha nessa etapa não desfaz o Payment nem impede o retorno de sucesso. A alocação nativa usa os valores ajustados ao montante efetivamente recebido; excesso permanece não aplicado. `paid_amount` prevalece em `paid`, com alternativa no `amount` da charge; nos pendentes, usa-se `amount` da charge.
 - Metadados do cartão passam pela lista permitida da 006, acrescida apenas de `origin_charge_id`. O identificador é preservado no recadastro do mesmo cartão.
 - `JsonException` foi incluída no catch do cadastro da 006, com mensagem segura. A tela de indisponibilidade foi substituída pelas views reais; campos de cartão foram extraídos para um partial compartilhado.
 
 ## Limites e pendências
 
-- A API real e a tokenização real não foram chamadas. A documentação de pedidos restringe `card_token` ao modelo Gateway; confirmar compatibilidade da conta, combinações de `card_id`/token com endereço/CVV, idempotência em 4xx, marcações de recorrência e o script oficial na homologação 011. Não foi encontrada tokenização avulsa de CVV nas referências v5 consultadas.
+- A API real e a tokenização real não foram chamadas. `card_token` permanece inalterado: comprovar compatibilidade da conta é teste impeditivo de produção na 011, conforme os pareceres Fable/Astra. A documentação de pedidos restringe `card_token` ao modelo Gateway; confirmar também combinações de `card_id`/token com endereço/CVV, idempotência em 4xx, marcações de recorrência e o script oficial na homologação 011. Não foi encontrada tokenização avulsa de CVV nas referências v5 consultadas.
 - `PENDING` mantém a semântica nativa: baixa saldo e dispara eventos de pagamento antes da confirmação; pode emitir recibo se habilitado. Confirmar/reverter e conciliar pertencem à 009.
 - HTTP 5xx, falha de transporte, resposta inconsistente ou falha local após o pedido deixam a tentativa bloqueada, inclusive para novos hashes da fatura. Não há expiração que libere nova cobrança automaticamente. A 009 deverá resolver esses registros, consultando a API. A captura parcial é alocada pelo total recebido, incluindo quando é menor que a taxa; o valor líquido no hash compensa a taxa somada pelo helper nativo.
 - E-mails/recibos reais, renderização de PDF e múltiplas faturas em um checkout não foram exercitados no navegador desta story. A trava e o payload têm testes próprios; o fluxo de navegador usa uma fatura por pagamento.
-- Revisão/aceite de Fable pendentes. Sem implementação de `tokenBilling` (008), webhook, estorno ou conciliação (009), imagem (010). Sem push, PR, release ou deploy. Nenhum acesso a WHMCS, cPanel ou EasyPanel; a referência WHMCS foi apenas lida no arquivo local.
+- As correções da rodada 1 aguardam nova revisão/aceite de Fable. Sem implementação de `tokenBilling` (008), webhook, estorno ou conciliação (009), imagem (010). Sem push, PR, release ou deploy. Nenhum acesso a WHMCS, cPanel ou EasyPanel nesta rodada.
 
 ## Documentação oficial consultada em 28/11/2026
 

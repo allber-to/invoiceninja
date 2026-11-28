@@ -113,6 +113,37 @@ switch ($input['action']) {
         AutoBill::dispatchSync($invoice->id, $invoice->company->db);
         ensure008($prepared);
         break;
+    case 'late-hash':
+        // Suspend the native job after calculating the amount, before INSERTing its hash.
+        PaymentHash::creating(function (PaymentHash $hash) {
+            if (Fiber::getCurrent()) {
+                Fiber::suspend($hash);
+            }
+        });
+        $late = new Fiber(fn () => AutoBill::dispatchSync($invoice->id, $invoice->company->db));
+        $intent = $late->start();
+        ensure008($late->isSuspended() && ! $intent->exists && (float) $intent->invoices()[0]->amount === 30.0);
+        ensure008(! PaymentHash::where('fee_invoice_id', $invoice->id)->exists());
+        AutoBill::dispatchSync($invoice->id, $invoice->company->db);
+        ensure008((float) $invoice->fresh()->partial === 0.0 && (float) $invoice->fresh()->balance === 70.0);
+        ensure008(PaymentHash::where('fee_invoice_id', $invoice->id)->count() === 1);
+        $late->resume();
+        ensure008($late->isTerminated() && $intent->exists && ! ($intent->fresh()->data->pagarme_invalidated ?? false));
+        break;
+    case 'delete-marker':
+        // shortcut: admin deletion runs in CLI until the image's Carbon HTTP failure is fixed.
+        $payment = $invoice->payments()->where('status_id', App\Models\Payment::STATUS_PENDING)->sole();
+        if ($input['marker'] === 'admin') {
+            app(App\Repositories\PaymentRepository::class)->delete($payment);
+            ensure008(App\Models\Payment::withTrashed()->findOrFail($payment->id)->is_deleted);
+        } elseif ($input['marker'] === 'payment') {
+            $payment->is_deleted = true;
+            $payment->saveQuietly();
+        } else {
+            ensure008($input['marker'] === 'pivot');
+            $invoice->payments()->updateExistingPivot($payment->id, ['deleted_at' => now()]);
+        }
+        break;
     case 'resume':
         $hash = PaymentHash::where('fee_invoice_id', $invoice->id)->where('hash', $input['hash'])->sole();
         $token = $invoice->client->gateway_tokens()->where('is_default', true)->sole();
@@ -144,6 +175,7 @@ if ($invoice) {
     $result += ['id' => $invoice->hashed_id, 'status' => $invoice->status_id, 'balance' => $invoice->balance, 'partial' => $invoice->partial,
         'auto_bill' => $invoice->auto_bill_enabled, 'tries' => $invoice->auto_bill_tries,
         'payments' => $invoice->payments()->get()->map(fn ($payment) => ['status' => $payment->status_id,
+            'is_deleted' => $payment->is_deleted, 'pivot_deleted_at' => $payment->pivot->deleted_at,
             'amount' => $payment->amount, 'reference' => $payment->transaction_reference, 'applied' => $payment->applied])->all(),
         'attempts' => PaymentHash::where('fee_invoice_id', $invoice->id)->get()->map(fn ($hash) =>
             ['hash' => $hash->hash, 'attempt' => $hash->data->pagarme_attempt ?? null, 'payment_id' => $hash->payment_id,

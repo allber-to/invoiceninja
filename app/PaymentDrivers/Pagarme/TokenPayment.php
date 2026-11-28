@@ -22,8 +22,13 @@ class TokenPayment
     public function pay(ClientGatewayToken $token, PaymentHash $hash): Payment
     {
         $this->driver->setPaymentHash($hash);
-        $attemptConsumed = $hash->fee_invoice?->auto_bill_tries > 0;
+        $attemptConsumed = false;
         try {
+            // Claim the first execution atomically, including callers that lose the invoice lock.
+            $firstExecution = PaymentHash::whereKey($hash->id)->whereNull('payment_id')
+                ->whereNull('data->pagarme_attempt')->whereNull('data->pagarme_token_billing_started')
+                ->update(['data->pagarme_token_billing_started' => true]) === 1;
+            $attemptConsumed = $firstExecution && $hash->fee_invoice?->auto_bill_tries > 0;
             $client = $this->driver->client;
             $gateway = $this->driver->company_gateway;
             $invoice = $hash->fee_invoice;
@@ -53,11 +58,13 @@ class TokenPayment
                 if ($unfinished) {
                     return $this->resolve($unfinished, $token);
                 }
-                if ($invoice->payments()->where('status_id', Payment::STATUS_PENDING)->exists()) {
+                if ($invoice->payments()->where('status_id', Payment::STATUS_PENDING)
+                    ->where('payments.is_deleted', false)->whereNull('paymentables.deleted_at')->exists()) {
                     throw new PaymentFailed(self::IN_PROGRESS, 409);
                 }
                 if (($hash->data->pagarme_invalidated ?? false) || ! $invoice->isPayable() || $hash->invoices()[0]->amount <= 0
-                    || round($hash->invoices()[0]->amount * 100) > round($invoice->balance * 100)) {
+                    || round($hash->invoices()[0]->amount * 100) > round($invoice->balance * 100)
+                    || round($hash->invoices()[0]->amount * 100) !== round(($invoice->partial > 0 ? $invoice->partial : $invoice->balance) * 100)) {
                     throw new PaymentFailed(self::BALANCE_CHANGED, 409);
                 }
                 if (($hash->data->pagarme_attempt->state ?? null) === 'declined') {
@@ -118,8 +125,7 @@ class TokenPayment
                 }
             }, waitSeconds: 0);
         } catch (\Throwable $exception) {
-            $hash = $this->driver->payment_hash->refresh();
-            $attempt = (array) ($hash->data->pagarme_attempt ?? []);
+            $attempt = (array) ($this->driver->payment_hash->refresh()->data->pagarme_attempt ?? []);
             $declined = ($attempt['state'] ?? null) === 'declined';
             $serviceUnavailable = in_array($attempt['http_status'] ?? null, [401, 403], true)
                 || ($exception instanceof ApiException && in_array($exception->getCode(), [401, 403], true));
@@ -131,7 +137,7 @@ class TokenPayment
                 ($attempt['state'] ?? null) === 'uncertain' => self::IN_PROGRESS,
                 default => 'Não foi possível iniciar a cobrança. Entre em contato com o suporte.',
             };
-            $this->log($declined ? 'declined' : 'blocked', $message, (int) $exception->getCode(), $attemptConsumed);
+            $this->log($declined ? 'declined' : 'blocked', $message, (int) $exception->getCode(), $attemptConsumed, $hash);
             if ($declined && ! $serviceUnavailable) {
                 try {
                     $this->driver->sendFailureMail($message);
@@ -172,9 +178,9 @@ class TokenPayment
         return $this->record($matches[0], $customerId);
     }
 
-    private function log(string $state, string $message, int $status = 0, bool $attemptConsumed = false): void
+    private function log(string $state, string $message, int $status = 0, bool $attemptConsumed = false, ?PaymentHash $hash = null): void
     {
-        $hash = $this->driver->payment_hash;
+        $hash ??= $this->driver->payment_hash;
         SystemLogger::dispatch([
             'operation' => 'token_billing', 'state' => $state, 'message' => $message, 'http_status' => $status,
             'invoice_id' => $hash->fee_invoice_id, 'payment_hash' => $hash->hash,

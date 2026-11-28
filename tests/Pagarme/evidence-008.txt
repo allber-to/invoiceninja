@@ -1,18 +1,18 @@
- Network allberto-pagarme-006_edge Creating
- Network allberto-pagarme-006_edge Created
  Network allberto-pagarme-006_backend Creating
  Network allberto-pagarme-006_backend Created
- Volume allberto-pagarme-006_app_storage Creating
- Volume allberto-pagarme-006_app_storage Created
+ Network allberto-pagarme-006_edge Creating
+ Network allberto-pagarme-006_edge Created
  Volume allberto-pagarme-006_mysql_data Creating
  Volume allberto-pagarme-006_mysql_data Created
  Volume allberto-pagarme-006_redis_data Creating
  Volume allberto-pagarme-006_redis_data Created
  Volume allberto-pagarme-006_app_public Creating
  Volume allberto-pagarme-006_app_public Created
+ Volume allberto-pagarme-006_app_storage Creating
+ Volume allberto-pagarme-006_app_storage Created
  Container allberto-pagarme-006-redis-1 Creating
- Container allberto-pagarme-006-mysql-1 Creating
  Container allberto-pagarme-006-pagarme-stub-1 Creating
+ Container allberto-pagarme-006-mysql-1 Creating
  Container allberto-pagarme-006-mysql-1 Created
  Container allberto-pagarme-006-pagarme-stub-1 Created
  Container allberto-pagarme-006-redis-1 Created
@@ -20,31 +20,31 @@
  Container allberto-pagarme-006-app-1 Created
  Container allberto-pagarme-006-nginx-1 Creating
  Container allberto-pagarme-006-nginx-1 Created
- Container allberto-pagarme-006-mysql-1 Starting
  Container allberto-pagarme-006-pagarme-stub-1 Starting
+ Container allberto-pagarme-006-mysql-1 Starting
  Container allberto-pagarme-006-redis-1 Starting
- Container allberto-pagarme-006-redis-1 Started
- Container allberto-pagarme-006-mysql-1 Started
- Container allberto-pagarme-006-redis-1 Waiting
- Container allberto-pagarme-006-mysql-1 Waiting
  Container allberto-pagarme-006-pagarme-stub-1 Started
- Container allberto-pagarme-006-mysql-1 Healthy
+ Container allberto-pagarme-006-mysql-1 Started
+ Container allberto-pagarme-006-redis-1 Started
+ Container allberto-pagarme-006-mysql-1 Waiting
+ Container allberto-pagarme-006-redis-1 Waiting
  Container allberto-pagarme-006-redis-1 Healthy
+ Container allberto-pagarme-006-mysql-1 Healthy
  Container allberto-pagarme-006-app-1 Starting
  Container allberto-pagarme-006-app-1 Started
  Container allberto-pagarme-006-app-1 Waiting
  Container allberto-pagarme-006-app-1 Healthy
  Container allberto-pagarme-006-nginx-1 Starting
  Container allberto-pagarme-006-nginx-1 Started
- Container allberto-pagarme-006-redis-1 Waiting
- Container allberto-pagarme-006-app-1 Waiting
- Container allberto-pagarme-006-pagarme-stub-1 Waiting
  Container allberto-pagarme-006-nginx-1 Waiting
  Container allberto-pagarme-006-mysql-1 Waiting
- Container allberto-pagarme-006-pagarme-stub-1 Healthy
- Container allberto-pagarme-006-mysql-1 Healthy
+ Container allberto-pagarme-006-redis-1 Waiting
+ Container allberto-pagarme-006-pagarme-stub-1 Waiting
+ Container allberto-pagarme-006-app-1 Waiting
  Container allberto-pagarme-006-redis-1 Healthy
  Container allberto-pagarme-006-nginx-1 Healthy
+ Container allberto-pagarme-006-mysql-1 Healthy
+ Container allberto-pagarme-006-pagarme-stub-1 Healthy
  Container allberto-pagarme-006-app-1 Healthy
 
    INFO  Nothing to migrate.
@@ -128,6 +128,8 @@ PASS 008 C2: POST /api/v1/invoices/bulk action=auto_bill; Payment COMPLETED, fat
 PASS 008 C3: dois processos Docker simultâneos executam AutoBill real; uma chamada, um Payment; perdedor emite exceção e log com tentativa consumida
 PASS 008 C3 recusa concorrente: trava sem espera impede que o perdedor tente novamente após a recusa rápida do vencedor
 PASS 008 R2 parcial desatualizada: dois jobs preparam R$ 30 em fatura de R$ 100; ambas as ordens de execução cobram só uma parcial; intenção nova pode cobrar R$ 70
+PASS 008 rodada 2 hash tardio: job suspenso antes do INSERT; outro job paga R$ 30; hash tardio não invalidado é bloqueado por saldo alterado, sem chamada ao stub
+PASS 008 rodada 2 cobrança legítima: parcial única de R$ 30 e intenção nova de R$ 70 passam; integral e recorrente preservadas em C1/C2
 PASS 008 transporte disconnect=1: uma repetição com mesma Idempotency-Key; uma captura e um Payment
 PASS 008 transporte timeout=true: uma repetição com mesma Idempotency-Key; uma captura e um Payment
 PASS 008 C4 bloqueio: duas falhas de rede deixam tentativa incerta sem Payment; próximo cron consulta e não faz novo POST
@@ -138,9 +140,13 @@ PASS 008 C4 análise: consulta resolve tentativa incerta em Payment PENDING; nen
 PASS 008 timeout repetido: dois prazos HTTP de 20 s esgotados, mesma chave, tentativa incerta e nenhum Payment
 PASS 008 worker interrompido: tentativa in_progress sem resultado também bloqueia; consulta vazia não autoriza nova cobrança
 PASS 008 C5: recusa mantém fatura Enviada/aberta; motivo seguro, sendFailureMail executado, log 9001 e tentativa consumida
+PASS 008 rodada 2 replay: hash recusado executado mais duas vezes mantém contador 1; attempt_consumed true só na primeira falha, sem nova chamada ao stub
 PASS 008 D5: três recusas desligam auto-bill pelo core; nenhum Payment
 PASS 008 C6: processing e pending criam Payment PENDING; saldo zero e contador zerado; cron seguinte não cobra
 PASS 008 R3 parcial em análise: processing/pending de R$ 30 deixa R$ 70; vencimento atingido e cron bloqueado sem chamada à API
+PASS 008 rodada 2 PENDING excluído (admin): cron bloqueia antes da exclusão e cobra uma vez depois; pagamento e vínculo excluídos filtrados
+PASS 008 rodada 2 PENDING excluído (payment): cron bloqueia antes da exclusão e cobra uma vez depois; pagamento e vínculo excluídos filtrados
+PASS 008 rodada 2 PENDING excluído (pivot): cron bloqueia antes da exclusão e cobra uma vez depois; pagamento e vínculo excluídos filtrados
 PASS 008 endereço: ausente ou inválido é omitido; cobrança concluída e aviso no log; endereço válido enviado
 PASS 008 D6: flag ligada usa recurrence_cycle=subsequent e origem do meta; desligada omite ambos
 PASS 008 emissão: SendRecurring com auto_bill_date=on_send_date cobra e paga antes do vencimento, sem CVV
@@ -167,24 +173,24 @@ PASS integração real local; 14 tokenizações interceptadas, zero chamadas à 
  Container allberto-pagarme-006-app-1 Stopped
  Container allberto-pagarme-006-app-1 Removing
  Container allberto-pagarme-006-app-1 Removed
- Container allberto-pagarme-006-redis-1 Stopping
  Container allberto-pagarme-006-mysql-1 Stopping
+ Container allberto-pagarme-006-redis-1 Stopping
  Container allberto-pagarme-006-redis-1 Stopped
  Container allberto-pagarme-006-redis-1 Removing
  Container allberto-pagarme-006-redis-1 Removed
  Container allberto-pagarme-006-mysql-1 Stopped
  Container allberto-pagarme-006-mysql-1 Removing
  Container allberto-pagarme-006-mysql-1 Removed
- Volume allberto-pagarme-006_redis_data Removing
- Volume allberto-pagarme-006_mysql_data Removing
- Volume allberto-pagarme-006_app_storage Removing
- Volume allberto-pagarme-006_app_public Removing
  Network allberto-pagarme-006_backend Removing
+ Volume allberto-pagarme-006_redis_data Removing
  Network allberto-pagarme-006_edge Removing
- Volume allberto-pagarme-006_mysql_data Removed
- Volume allberto-pagarme-006_app_public Removed
+ Volume allberto-pagarme-006_mysql_data Removing
+ Volume allberto-pagarme-006_app_public Removing
+ Volume allberto-pagarme-006_app_storage Removing
  Volume allberto-pagarme-006_redis_data Removed
+ Volume allberto-pagarme-006_mysql_data Removed
  Volume allberto-pagarme-006_app_storage Removed
+ Volume allberto-pagarme-006_app_public Removed
  Network allberto-pagarme-006_edge Removed
  Network allberto-pagarme-006_backend Removed
 PASS limpeza: containers e volumes exclusivos da story removidos

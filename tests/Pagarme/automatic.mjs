@@ -103,6 +103,20 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
   }
   console.log('PASS 008 R2 parcial desatualizada: dois jobs preparam R$ 30 em fatura de R$ 100; ambas as ordens de execução cobram só uma parcial; intenção nova pode cobrar R$ 70');
 
+  const lateInvoice = await create(100, { partial: 30 }); before = (await events()).length;
+  const late = await php({ action: 'late-hash', invoice: lateInvoice.id });
+  assert.deepEqual(late.failures, ['fatura já paga ou saldo alterado']);
+  assert.equal(late.payments.length, 1); assert.equal(Number(late.payments[0].amount), 30);
+  assert.equal(Number(late.balance), 70); assert.equal(Number(late.partial), 0);
+  assert.equal(late.attempts.length, 2); assert.equal(late.attempts[1].invalidated, false);
+  assert.equal(Number(late.attempts[1].amount), 30);
+  assert.deepEqual((await events()).slice(before).map(event => [event.method, event.amount]), [['POST', 3000]]);
+  console.log('PASS 008 rodada 2 hash tardio: job suspenso antes do INSERT; outro job paga R$ 30; hash tardio não invalidado é bloqueado por saldo alterado, sem chamada ao stub');
+  const lateBalance = await job(lateInvoice);
+  assert.equal(lateBalance.payments.length, 2); assert.equal(Number(lateBalance.balance), 0);
+  assert.deepEqual((await orders()).slice(-2).map(order => order.amount), [3000, 7000]);
+  console.log('PASS 008 rodada 2 cobrança legítima: parcial única de R$ 30 e intenção nova de R$ 70 passam; integral e recorrente preservadas em C1/C2');
+
   for (const mode of ['disconnect=1', 'timeout=true']) {
     const invoice = await create(); before = (await orders()).length;
     await stubControl('/__order?' + mode);
@@ -191,6 +205,16 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
   assert(result.logs.some(log => log.state === 'declined' && log.message.includes('limite insuficiente')));
   assert.equal(result.tries, 1);
   console.log('PASS 008 C5: recusa mantém fatura Enviada/aberta; motivo seguro, sendFailureMail executado, log 9001 e tentativa consumida');
+  const declinedHash = result.attempts[0].hash;
+  before = (await events()).length;
+  for (let i = 0; i < 2; i++) {
+    result = await php({ action: 'resume', invoice: decline.id, hash: declinedHash });
+    assert.equal(result.tries, 1); assert(result.failures[0].includes('limite insuficiente'));
+    assert.equal(result.logs.at(-1).attempt_consumed, false);
+  }
+  assert.equal((await events()).length, before);
+  assert.deepEqual(result.logs.filter(log => log.state === 'declined').map(log => log.attempt_consumed), [true, false, false]);
+  console.log('PASS 008 rodada 2 replay: hash recusado executado mais duas vezes mantém contador 1; attempt_consumed true só na primeira falha, sem nova chamada ao stub');
   for (let i = 0; i < 2; i++) { await stubControl('/__order?status=failed'); result = await job(decline); }
   assert.equal(Number(result.auto_bill), 0); assert.equal(result.tries, 0); assert.equal(result.payments.length, 0);
   console.log('PASS 008 D5: três recusas desligam auto-bill pelo core; nenhum Payment');
@@ -218,6 +242,27 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
     await disable(invoice);
   }
   console.log('PASS 008 R3 parcial em análise: processing/pending de R$ 30 deixa R$ 70; vencimento atingido e cron bloqueado sem chamada à API');
+
+  for (const deletion of ['admin', 'payment', 'pivot']) {
+    const invoice = await create(100, { partial: 30 });
+    await stubControl('/__order?status=pending'); result = await job(invoice);
+    await due(invoice); before = (await events()).length;
+    result = await cron(invoice);
+    assert.deepEqual(result.failures, ['cobrança da fatura já em andamento']);
+    assert.equal((await events()).length, before);
+    const deleted = await php({ action: 'delete-marker', invoice: invoice.id, marker: deletion });
+    if (deletion === 'admin') {
+      assert.equal(Number(deleted.balance), 100);
+      assert(deleted.payments.every(payment => payment.is_deleted || payment.pivot_deleted_at));
+    }
+    result = await cron(invoice);
+    assert.deepEqual(result.failures, []); assert.equal(Number(result.balance), 0);
+    const active = result.payments.filter(payment => !payment.is_deleted && !payment.pivot_deleted_at);
+    assert.equal(active.length, 1); assert.equal(active[0].status, 4);
+    assert.equal(Number(active[0].amount), deletion === 'admin' ? 100 : 70);
+    assert.deepEqual((await events()).slice(before).map(event => event.method), ['POST']);
+    console.log(`PASS 008 rodada 2 PENDING excluído (${deletion}): cron bloqueia antes da exclusão e cobra uma vez depois; pagamento e vínculo excluídos filtrados`);
+  }
 
   await updateClient({ address1: '' });
   const missing = await create(); result = await job(missing); paid(result);
@@ -284,6 +329,8 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
   for (const invoice of [recurring, manual, race, uncertain, decline, missing, invalid]) {
     const logs = (await state(invoice)).logs;
     assert(logs.filter(log => !['blocked', 'declined'].includes(log.state)).every(log => log.attempt_consumed === false));
+    const consumed = logs.filter(log => log.attempt_consumed).map(log => log.payment_hash);
+    assert.equal(consumed.length, new Set(consumed).size, 'Each input hash may consume an attempt only once, including failed lookups');
   }
   assert((await state(decline)).logs.some(log => log.state === 'declined' && log.attempt_consumed === true));
   console.log('PASS 008 R7 consumo: sucesso, recuperação, endereço omitido e transporte não marcam tentativa consumida; saída de falha real marca');

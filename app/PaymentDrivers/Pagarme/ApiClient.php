@@ -44,6 +44,13 @@ class ApiClient
         return $this->request('POST', '/orders', $order['body'], $order['headers']['Idempotency-Key']);
     }
 
+    public function findOrders(string $code, string $customerId): array
+    {
+        Payload::id($customerId, 'cus');
+
+        return $this->request('GET', '/orders?' . http_build_query(['code' => $code, 'customer_id' => $customerId, 'size' => 30]));
+    }
+
     private function request(string $method, string $path, #[\SensitiveParameter] ?array $body = null, ?string $idempotencyKey = null): array
     {
         $headers = ['Accept' => 'application/json'];
@@ -65,9 +72,9 @@ class ApiClient
 
         try {
             $response = $this->transport->request($method, rtrim($this->baseUrl, '/') . $path, $options);
-        } catch (\Throwable) {
+        } catch (\Throwable $exception) {
             // Transport exceptions can contain credentials and request/response bodies.
-            throw new ApiException();
+            throw new ApiException(0, $exception instanceof \GuzzleHttp\Exception\TransferException);
         }
 
         $status = $response->getStatusCode();

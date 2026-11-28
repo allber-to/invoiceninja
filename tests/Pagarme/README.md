@@ -1,3 +1,5 @@
+> **Story 008 implementada:** veja [relatório por critério e comparação WHMCS](README-008.md) e [evidência](evidence-008.txt). O comando abaixo executa a regressão completa 006 + 007 + 008.
+
 > **Story 007 implementada:** veja [relatório, decisões e critérios](README-007.md) e [execução completa](evidence-007.txt). A suíte abaixo agora cobre 006 + 007. A seção histórica da 006 foi preservada; a chave primária foi consolidada na migração 000006 e a 000007 foi removida na 007.
 
 # Story 006 — implementação e evidência

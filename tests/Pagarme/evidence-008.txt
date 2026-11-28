@@ -1,0 +1,180 @@
+ Network allberto-pagarme-006_edge Creating
+ Network allberto-pagarme-006_edge Created
+ Network allberto-pagarme-006_backend Creating
+ Network allberto-pagarme-006_backend Created
+ Volume allberto-pagarme-006_app_storage Creating
+ Volume allberto-pagarme-006_app_storage Created
+ Volume allberto-pagarme-006_mysql_data Creating
+ Volume allberto-pagarme-006_mysql_data Created
+ Volume allberto-pagarme-006_redis_data Creating
+ Volume allberto-pagarme-006_redis_data Created
+ Volume allberto-pagarme-006_app_public Creating
+ Volume allberto-pagarme-006_app_public Created
+ Container allberto-pagarme-006-redis-1 Creating
+ Container allberto-pagarme-006-mysql-1 Creating
+ Container allberto-pagarme-006-pagarme-stub-1 Creating
+ Container allberto-pagarme-006-mysql-1 Created
+ Container allberto-pagarme-006-pagarme-stub-1 Created
+ Container allberto-pagarme-006-redis-1 Created
+ Container allberto-pagarme-006-app-1 Creating
+ Container allberto-pagarme-006-app-1 Created
+ Container allberto-pagarme-006-nginx-1 Creating
+ Container allberto-pagarme-006-nginx-1 Created
+ Container allberto-pagarme-006-pagarme-stub-1 Starting
+ Container allberto-pagarme-006-redis-1 Starting
+ Container allberto-pagarme-006-mysql-1 Starting
+ Container allberto-pagarme-006-mysql-1 Started
+ Container allberto-pagarme-006-redis-1 Started
+ Container allberto-pagarme-006-redis-1 Waiting
+ Container allberto-pagarme-006-mysql-1 Waiting
+ Container allberto-pagarme-006-pagarme-stub-1 Started
+ Container allberto-pagarme-006-mysql-1 Healthy
+ Container allberto-pagarme-006-redis-1 Healthy
+ Container allberto-pagarme-006-app-1 Starting
+ Container allberto-pagarme-006-app-1 Started
+ Container allberto-pagarme-006-app-1 Waiting
+ Container allberto-pagarme-006-app-1 Healthy
+ Container allberto-pagarme-006-nginx-1 Starting
+ Container allberto-pagarme-006-nginx-1 Started
+ Container allberto-pagarme-006-app-1 Waiting
+ Container allberto-pagarme-006-pagarme-stub-1 Waiting
+ Container allberto-pagarme-006-nginx-1 Waiting
+ Container allberto-pagarme-006-mysql-1 Waiting
+ Container allberto-pagarme-006-redis-1 Waiting
+ Container allberto-pagarme-006-mysql-1 Healthy
+ Container allberto-pagarme-006-nginx-1 Healthy
+ Container allberto-pagarme-006-pagarme-stub-1 Healthy
+ Container allberto-pagarme-006-redis-1 Healthy
+ Container allberto-pagarme-006-app-1 Healthy
+
+   INFO  Nothing to migrate.
+
+Gateway Pagar.me 9001 disponível; cache invalidado.
+
+   INFO  Configuration cached successfully.
+
+No syntax errors detected in app/Console/Commands/PagarmeEnsureGateway.php
+No syntax errors detected in app/Models/Gateway.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/ApiClient.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/ApiException.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/CreditCard.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/DeclineReason.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/GatewayRegistration.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/InvoiceLock.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/OrderPayment.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/Payload.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/PortalPayment.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/TokenPayment.php
+No syntax errors detected in app/PaymentDrivers/PagarmePaymentDriver.php
+No syntax errors detected in config/pagarme.php
+No syntax errors detected in database/migrations/2026_11_28_000006_add_pagarme_gateway.php
+No syntax errors detected in resources/views/portal/ninja2020/gateways/pagarme/authorize.blade.php
+No syntax errors detected in resources/views/portal/ninja2020/gateways/pagarme/card_fields.blade.php
+No syntax errors detected in resources/views/portal/ninja2020/gateways/pagarme/pay.blade.php
+No syntax errors detected in resources/views/portal/ninja2020/gateways/pagarme/pay_script.blade.php
+No syntax errors detected in resources/views/portal/ninja2020/gateways/pagarme/payment.blade.php
+No syntax errors detected in tests/Pagarme/automatic.php
+No syntax errors detected in tests/Pagarme/integration.php
+No syntax errors detected in tests/Pagarme/pure.php
+PASS php -l: 23 arquivos
+PASS getMethods: cartão, refund, token_billing e eventos
+PASS documento, fallback e cliente: endereço só completo, número/complemento preservados quando presentes
+PASS bandeiras abertas saneadas (30 caracteres/unknown); id, final e validade inválidos rejeitados
+PASS HTTP simulado: Basic Auth, TLS, timeouts, idempotência, POST/DELETE e erros sem corpo
+PASS pedido em 1x, centavos, descritor, metadata e idempotência; PHP 8.3.36
+PASS 007 R1 descritor: vazio/espaços omitidos; zero preservado; limite de 13 caracteres inclusive com acentos
+PASS 007 payload: token novo sem CVV aberto, salvo exige CVV válido, somente BRL, UF/CEP/país inválidos rejeitados
+PASS 007 recusas: validade, limite, CVV, bloqueio, segurança, modalidade, indisponibilidade e fallback; nunca ecoa texto remoto
+PASS 008 payload: cartão salvo sem CVV, endereço opcional, portal preservado e 401/403 genéricos
+PASS /api/v1/statics: gateway 9001 visível, três credenciais e capacidades
+PASS critério 7: exceção administrativa nativa aceita pelos CTOs; secretKey não impresso nem persistido pela suíte
+PASS config:cache preserva pagarme.api_base_url; fluxo usa somente o stub
+PASS migração aplicada, reexecutada duas vezes, cache invalidado e credenciais preservadas
+PASS trava Redis por fatura: exclusão, liberação após erro e isolamento de empresa
+PASS CSRF: GET/HEAD confirm=405, POST sem CSRF rejeitado (302/mensagem nativa) e token só na query ignorado; zero chamadas ao stub/tokens criados
+PASS cadastro pelo portal: script oficial, somente token ao backend; card_id/customer_id/meta e exibição
+PASS segundo cartão reutiliza customer_id e se torna o único padrão
+PASS remoção pelo portal: DELETE no stub e registro local removido
+PASS falha de DELETE remoto: remoção local preservada e log seguro
+PASS sem CPF/CNPJ: formulário bloqueado e POST direto sem chamada ao stub
+PASS CNPJ alternativo, recusa 412, customer_id persistido e reutilizado na nova tentativa
+PASS Visa, Elo e Amex: bandeiras persistidas e devolvidas na API usada pelo painel
+PASS idempotência do cliente: payload igual mantém chave após 422; cadastro corrigido muda chave; bandeira nova aceita
+PASS erro de tokenização/script indisponível: nenhuma chamada de cadastro ao backend
+PASS 007 C8: origin_charge_id conferido no banco; recadastro preserva origem; transformer nativo mantém sua lista de campos
+PASS 007 C1/C8: cartão novo tokenizado, pedido 1x/12345 centavos/chave=PaymentHash, charge como referência, fatura paga e origem no meta
+PASS 007 C7: CVV ausente das sessões/cache Redis, inclusive após rejeição CSRF
+PASS 007 C2: salvo sem CVV bloqueado no navegador e servidor; CVV inválido rejeitado; com CVV usa card_id e paga
+PASS 007 R1 cartão ausente/incompleto: Payment COMPLETED, fatura paga, tentativa recorded, cartões preservados e log somente operação/status
+PASS 007 R1 cliente recusado: mensagem segura, zero pedidos/tentativa incerta; mesmo hash permite corrigir e pagar
+PASS 007 R1 token malformado: mensagem segura, zero pedidos/tentativa incerta; mesmo hash permite corrigir e pagar
+PASS 007 C3: recusa traduzida por código; fatura aberta, zero pagamentos e sem texto interno
+PASS 007 C4: processing e pending geram Payment PENDING com charge; baixa nativa do saldo confirmada (D2)
+PASS 007 C5: cartão de outro cliente/gateway, gateway trocado, valor e moeda adulterados; zero chamadas ao stub
+PASS 007 C6: dois POST concorrentes, uma chamada de pedido, uma cobrança e um Payment
+PASS 007 D3: duas tentativas concorrentes com hashes diferentes reconferem saldo sob a mesma trava; uma cobrança
+PASS 007 endereço: cadastro incompleto bloqueia formulário; UF/CEP/cidade inválidos bloqueiam POST, zero chamadas
+PASS 007 D4: charge de 10000 em pedido de 12345 gera Payment de 100,00 e saldo de 23,45
+PASS 007 opção de salvar: always, optin, optout e off respeitados; off ignora store_card adulterado
+PASS 007 D4/taxa: pedido 12545 inclui taxa de 200; captura de 100 gera Payment/aplicação de 1,00 e saldo 124,45
+PASS 007 HTTP 422: recusa segura sem pagamento; novo checkout pode corrigir e tentar novamente
+PASS 007 D3: HTTP 503 persiste tentativa incerta; novo PaymentHash da mesma fatura não chama o stub
+PASS 008 pré-condições: créditos e pagamentos não aplicados desligados; flag de recorrência false; dois cartões, um padrão
+PASS 008 C1: SendRecurring emite Enviada; AutoBillCron → AutoBill cobra no cartão padrão sem CVV; paga; segundo cron não cobra
+PASS 008 C2: POST /api/v1/invoices/bulk action=auto_bill; Payment COMPLETED, fatura paga e log 9001, sem CVV
+PASS 008 C3: dois processos Docker simultâneos executam AutoBill real; uma chamada, um Payment; perdedor emite exceção e log com tentativa consumida
+PASS 008 C3 recusa concorrente: trava sem espera impede que o perdedor tente novamente após a recusa rápida do vencedor
+PASS 008 transporte disconnect=1: uma repetição com mesma Idempotency-Key; uma captura e um Payment
+PASS 008 transporte timeout=true: uma repetição com mesma Idempotency-Key; uma captura e um Payment
+PASS 008 C4 bloqueio: duas falhas de rede deixam tentativa incerta sem Payment; próximo cron consulta e não faz novo POST
+PASS 008 C4 resolução: GET por código/cliente + metadata do hash encontra captura anterior; registra Payment sem novo pedido
+PASS 008 C4 análise: consulta resolve tentativa incerta em Payment PENDING; nenhum novo POST, inclusive no cron seguinte
+PASS 008 timeout repetido: dois prazos HTTP de 20 s esgotados, mesma chave, tentativa incerta e nenhum Payment
+PASS 008 worker interrompido: tentativa in_progress sem resultado também bloqueia; consulta vazia não autoriza nova cobrança
+PASS 008 C5: recusa mantém fatura Enviada/aberta; motivo seguro, sendFailureMail executado, log 9001 e tentativa consumida
+PASS 008 D5: três recusas desligam auto-bill pelo core; nenhum Payment
+PASS 008 C6: processing e pending criam Payment PENDING; saldo zero e contador zerado; cron seguinte não cobra
+PASS 008 endereço: ausente ou inválido é omitido; cobrança concluída e aviso no log; endereço válido enviado
+PASS 008 D6: flag ligada usa recurrence_cycle=subsequent e origem do meta; desligada omite ambos
+PASS 008 emissão: SendRecurring com auto_bill_date=on_send_date cobra e paga antes do vencimento, sem CVV
+PASS 008 valor capturado: pedido 12345 com paid_amount=10000 gera Payment de 100,00 e saldo de 23,45
+PASS 008 401/403: sem retentativa nem Payment; pagador recebe texto genérico e log preserva status HTTP
+PASS 008 D6 sem origem: flag ligada bloqueia antes da API; não inventa referência
+PASS chave primária composta na 000006; duas reexecuções preservam clientes existentes
+PASS busca em todas as tabelas e logs: PAN=0, CVV=0, segredo em texto=0; credencial criptografada
+PASS logs de falha tipo 9001 e referência remota persistente
+PASS busca em logs dos containers e respostas do portal: PAN=0, CVV=0, segredo=0
+PASS integração real local; 14 tokenizações interceptadas, zero chamadas à API externa
+ Container allberto-pagarme-006-nginx-1 Stopping
+ Container allberto-pagarme-006-pagarme-stub-1 Stopping
+ Container allberto-pagarme-006-nginx-1 Stopped
+ Container allberto-pagarme-006-nginx-1 Removing
+ Container allberto-pagarme-006-nginx-1 Removed
+ Container allberto-pagarme-006-app-1 Stopping
+ Container allberto-pagarme-006-pagarme-stub-1 Stopped
+ Container allberto-pagarme-006-pagarme-stub-1 Removing
+ Container allberto-pagarme-006-pagarme-stub-1 Removed
+ Container allberto-pagarme-006-app-1 Stopped
+ Container allberto-pagarme-006-app-1 Removing
+ Container allberto-pagarme-006-app-1 Removed
+ Container allberto-pagarme-006-mysql-1 Stopping
+ Container allberto-pagarme-006-redis-1 Stopping
+ Container allberto-pagarme-006-redis-1 Stopped
+ Container allberto-pagarme-006-redis-1 Removing
+ Container allberto-pagarme-006-redis-1 Removed
+ Container allberto-pagarme-006-mysql-1 Stopped
+ Container allberto-pagarme-006-mysql-1 Removing
+ Container allberto-pagarme-006-mysql-1 Removed
+ Volume allberto-pagarme-006_redis_data Removing
+ Network allberto-pagarme-006_edge Removing
+ Network allberto-pagarme-006_backend Removing
+ Volume allberto-pagarme-006_app_public Removing
+ Volume allberto-pagarme-006_app_storage Removing
+ Volume allberto-pagarme-006_mysql_data Removing
+ Volume allberto-pagarme-006_redis_data Removed
+ Volume allberto-pagarme-006_mysql_data Removed
+ Volume allberto-pagarme-006_app_public Removed
+ Volume allberto-pagarme-006_app_storage Removed
+ Network allberto-pagarme-006_edge Removed
+ Network allberto-pagarme-006_backend Removed
+PASS limpeza: containers e volumes exclusivos da story removidos

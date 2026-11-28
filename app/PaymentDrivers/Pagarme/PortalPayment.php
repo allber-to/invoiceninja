@@ -6,11 +6,9 @@ use App\Models\ClientGatewayToken;
 use App\Models\GatewayType;
 use App\Models\Payment;
 use App\Models\PaymentHash;
-use App\Models\PaymentType;
 use App\PaymentDrivers\PagarmePaymentDriver;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 
 class PortalPayment
 {
@@ -138,7 +136,7 @@ class PortalPayment
                 throw new \InvalidArgumentException('O saldo da fatura mudou. Abra a fatura novamente.');
             }
             if (PaymentHash::whereHas('fee_invoice', fn ($q) => $q->where('company_id', $invoice->company_id))
-                ->where('data->pagarme_attempt->state', 'uncertain')
+                ->whereIn('data->pagarme_attempt->state', ['in_progress', 'uncertain'])
                 ->whereJsonContains('data->pagarme_attempt->invoice_ids', $invoice->id)->exists()) {
                 throw new \InvalidArgumentException(self::UNCERTAIN);
             }
@@ -164,46 +162,9 @@ class PortalPayment
             }
             throw $exception;
         }
-        $charge = $response['charges'][0] ?? [];
-        if (count($response['charges'] ?? []) !== 1 || ($charge['currency'] ?? null) !== 'BRL'
-            || ($charge['payment_method'] ?? null) !== 'credit_card'
-            || ($charge['customer']['id'] ?? null) !== $customerId) {
-            throw new ApiException();
-        }
-        $chargeId = Payload::id($charge['id'] ?? null, 'ch');
-        $status = $charge['status'] ?? null;
-        if ($status === 'failed') {
-            $message = DeclineReason::message($charge);
-            $hash->withData('pagarme_attempt', array_replace($attempt, ['state' => 'declined', 'charge_id' => $chargeId, 'message' => $message]));
-            throw new \InvalidArgumentException($message);
-        }
-        $amount = $status === 'paid' ? ($charge['paid_amount'] ?? $charge['amount'] ?? null) : ($charge['amount'] ?? null);
-        if (! in_array($status, ['paid', 'processing', 'pending'], true) || ! is_int($amount) || $amount < 1
-            || $amount > 2147483647) {
-            throw new ApiException();
-        }
-        $hash->withData('pagarme_attempt', $attempt + ['charge_id' => $chargeId, 'amount' => $amount, 'status' => $status]);
-
-        $payment = DB::transaction(function () use ($hash, $amount, $chargeId, $status, $attempt) {
-            // Native allocation adds the entire fee; offset its unpaid portion in the net allocation.
-            $remaining = $amount;
-            $allocations = $hash->invoices();
-            foreach ($allocations as $invoice) {
-                $fee = $invoice->invoice_id === $hash->fee_invoice->hashed_id ? (int) round($hash->fee_total * 100) : 0;
-                $cents = min((int) round($invoice->amount * 100) + $fee, $remaining);
-                $invoice->amount = ($cents - $fee) / 100;
-                $remaining -= $cents;
-            }
-            $hash->withData('invoices', $allocations);
-            $payment = $this->driver->createPayment([
-                'amount' => $amount / 100, 'transaction_reference' => $chargeId,
-                'gateway_type_id' => GatewayType::CREDIT_CARD, 'payment_type' => PaymentType::CREDIT_CARD_OTHER,
-                'idempotency_key' => $hash->hash,
-            ], $status === 'paid' ? Payment::STATUS_COMPLETED : Payment::STATUS_PENDING);
-            $hash->withData('pagarme_attempt', array_replace($attempt, ['state' => 'recorded', 'charge_id' => $chargeId, 'amount' => $amount, 'status' => $status]));
-
-            return $payment;
-        });
+        $payment = (new OrderPayment($this->driver))->record($response, $customerId);
+        $charge = $response['charges'][0];
+        $chargeId = $charge['id'];
         $policy = $this->driver->company_gateway->token_billing;
         $save = $policy === 'always' || (in_array($policy, ['optin', 'optout'], true) && ($input['store_card'] ?? false) === true);
         if (! $saved && $save) {

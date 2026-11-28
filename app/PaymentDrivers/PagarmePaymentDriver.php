@@ -77,7 +77,7 @@ class PagarmePaymentDriver extends BaseDriver implements LivewireMethodInterface
 
     public function tokenBilling(ClientGatewayToken $cgt, PaymentHash $payment_hash)
     {
-        throw new PaymentFailed('A cobrança automática pela Pagar.me ainda não está disponível.', 422);
+        return (new \App\PaymentDrivers\Pagarme\TokenPayment($this))->pay($cgt, $payment_hash);
     }
 
     public function refund(Payment $payment, $amount, $return_client_response = false)

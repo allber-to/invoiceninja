@@ -108,7 +108,7 @@ class Payload
         ];
     }
 
-    public static function order(PaymentHash $hash, string $customerId, #[\SensitiveParameter] array $card, string $descriptor): array
+    public static function order(PaymentHash $hash, string $customerId, #[\SensitiveParameter] array $card, string $descriptor, bool $offSession = false): array
     {
         self::id($customerId, 'cus');
         if (($hash->data->pagarme_currency ?? null) !== 'BRL') {
@@ -125,11 +125,14 @@ class Payload
             'postal_code' => $address['zip_code'] ?? '', 'city' => $address['city'] ?? '',
             'state' => $address['state'] ?? '', 'country' => $address['country'] ?? '',
         ]);
-        if (! $address) {
+        if (! $address && ! $offSession) {
             throw new \InvalidArgumentException(self::ADDRESS_REQUIRED);
         }
-        $details = ['billing_address' => $address];
-        if ($source === 'card_id') {
+        $details = $address ? ['billing_address' => $address] : [];
+        if ($offSession && $source !== 'card_id') {
+            throw new \InvalidArgumentException('A cobrança automática exige um cartão salvo.');
+        }
+        if ($source === 'card_id' && ! $offSession) {
             if (! is_string($card['cvv'] ?? null) || ! preg_match('/^[0-9]{3,4}$/D', $card['cvv'])) {
                 throw new \InvalidArgumentException('Informe o código de segurança (CVV) do cartão para concluir este pagamento.');
             }
@@ -159,7 +162,7 @@ class Payload
                     'payment_method' => 'credit_card', 'amount' => $cents,
                     'credit_card' => ['installments' => 1, 'operation_type' => 'auth_and_capture',
                         ...($descriptor !== '' ? ['statement_descriptor' => $descriptor] : []),
-                        $source => $card[$source], 'card' => $details],
+                        $source => $card[$source], ...($details ? ['card' => $details] : [])],
                 ]],
                 'metadata' => ['invoice_ids' => implode(',', $invoices), 'payment_hash' => $hash->hash],
             ],

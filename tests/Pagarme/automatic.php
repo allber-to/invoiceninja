@@ -1,0 +1,135 @@
+<?php
+
+require __DIR__ . '/../../vendor/autoload.php';
+$app = require __DIR__ . '/../../bootstrap/app.php';
+$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+set_exception_handler(function (Throwable $exception): void {
+    fwrite(STDERR, 'FAIL 008: ' . get_class($exception) . ' em ' . basename($exception->getFile()) . ':' . $exception->getLine() . PHP_EOL);
+    foreach ($exception->getTrace() as $frame) {
+        if (isset($frame['file']) && str_contains($frame['file'], '/tests/Pagarme/')) {
+            fwrite(STDERR, basename($frame['file']) . ':' . $frame['line'] . PHP_EOL);
+        }
+    }
+    exit(1);
+});
+
+use App\Models\Client;
+use App\Models\Invoice;
+use App\Models\PaymentHash;
+use App\Jobs\Cron\AutoBill;
+use App\Jobs\Cron\AutoBillCron;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+
+function ensure008(bool $condition): void
+{
+    if (! $condition) {
+        throw new RuntimeException('Story 008 assertion failed');
+    }
+}
+
+$input = json_decode(stream_get_contents(STDIN), true, flags: JSON_THROW_ON_ERROR);
+ensure008(config('pagarme.api_base_url') === 'http://pagarme-stub:8080/core/v5');
+$ids = new class { use App\Utils\Traits\MakesHash; };
+$client = isset($input['client']) ? Client::findOrFail($ids->decodePrimaryKey($input['client'])) : null;
+$invoice = isset($input['invoice']) ? Invoice::findOrFail($ids->decodePrimaryKey($input['invoice'])) : null;
+$failures = [];
+$mails = [];
+$deliveries = 0;
+Event::listen(Illuminate\Mail\Events\MessageSent::class, function () use (&$deliveries) { $deliveries++; });
+Event::listen(App\Events\Invoice\InvoiceAutoBillFailed::class, function ($event) use (&$failures) {
+    $failures[] = $event->notes;
+});
+Event::listen(Illuminate\Queue\Events\JobProcessed::class, function ($event) use (&$mails) {
+    if ($event->job->resolveName() === App\Jobs\Mail\PaymentFailedMailer::class) {
+        $mails[] = 'PaymentFailedMailer';
+    }
+});
+if (isset($input['recurrence'])) {
+    config(['pagarme.recurrence_enabled' => $input['recurrence']]);
+}
+
+switch ($input['action']) {
+    case 'setup':
+        ensure008($client->getSetting('use_credits_payment') === 'off' && $client->getSetting('use_unapplied_payment') === 'off');
+        ensure008(config('pagarme.recurrence_enabled') === false);
+        $gateway = App\Models\CompanyGateway::where('company_id', $client->company_id)->whereHas('gateway', fn ($q) => $q->where('id', 9001))->firstOrFail();
+        $helper = new App\PaymentDrivers\Pagarme\CreditCard($gateway->driver($client));
+        foreach (['card_AutoOther', 'card_AutoDefault'] as $cardId) {
+            $card = App\PaymentDrivers\Pagarme\Payload::card(['id' => $cardId, 'brand' => 'Visa', 'last_four_digits' => '1111', 'exp_month' => 12, 'exp_year' => 2030]);
+            $card['payment_meta']->origin_charge_id = 'ch_AutoOrigin';
+            $client->unsetRelation('gateway_tokens');
+            $helper->persistCard($card, 'cus_Auto008');
+        }
+        ensure008($client->gateway_tokens()->where('is_default', true)->sole()->token === 'card_AutoDefault');
+        echo json_encode(['credits_off' => true, 'recurrence_default' => false]);
+        exit;
+    case 'recurring':
+        // Keep PDF generation outside this gateway test; all billing jobs execute normally.
+        Bus::fake([App\Jobs\Entity\EmailEntity::class]);
+        $settings = $client->settings;
+        $settings->auto_bill_date = $input['on_send'] ? 'on_send_date' : 'on_due_date';
+        $settings->auto_email_invoice = true;
+        $settings->payment_terms = 30;
+        $client->settings = $settings;
+        $client->save();
+        $recurring = App\Factory\RecurringInvoiceFactory::create($client->company_id, $client->user_id);
+        $recurring->client_id = $client->id;
+        $recurring->auto_bill = 'always';
+        $recurring->date = now()->format('Y-m-d');
+        $recurring->next_send_date = now();
+        $item = new App\DataMapper\InvoiceItem();
+        $item->product_key = 'Story 008';
+        $item->cost = 123.45;
+        $item->quantity = 1;
+        $recurring->line_items = [$item];
+        $recurring->save();
+        App\Jobs\RecurringInvoice\SendRecurring::dispatchSync($recurring, $client->company->db);
+        $invoice = Invoice::where('recurring_id', $recurring->id)->sole();
+        break;
+    case 'due':
+        $invoice->due_date = now()->format('Y-m-d');
+        $invoice->auto_bill_enabled = true;
+        $invoice->saveQuietly();
+        break;
+    case 'disable':
+        $invoice->auto_bill_enabled = false;
+        $invoice->saveQuietly();
+        break;
+    case 'cron':
+        (new AutoBillCron())->handle();
+        break;
+    case 'job':
+        AutoBill::dispatchSync($invoice->id, $invoice->company->db);
+        break;
+    case 'no-origin':
+        $token = $client->gateway_tokens()->where('is_default', true)->sole();
+        $meta = $token->meta;
+        unset($meta->origin_charge_id);
+        $token->meta = $meta;
+        $token->save();
+        break;
+    case 'orphan':
+        $hash = PaymentHash::where('fee_invoice_id', $invoice->id)->whereNotNull('data->pagarme_attempt')->firstOrFail();
+        $hash->withData('pagarme_attempt', array_replace((array) $hash->data->pagarme_attempt, ['state' => 'in_progress']));
+        break;
+    case 'state':
+        break;
+    default:
+        throw new RuntimeException('Unknown command');
+}
+$result = ['failures' => $failures, 'mails' => $mails, 'deliveries' => $deliveries];
+if ($invoice) {
+    $invoice->refresh();
+    $result += ['id' => $invoice->hashed_id, 'status' => $invoice->status_id, 'balance' => $invoice->balance,
+        'auto_bill' => $invoice->auto_bill_enabled, 'tries' => $invoice->auto_bill_tries,
+        'payments' => $invoice->payments()->get()->map(fn ($payment) => ['status' => $payment->status_id,
+            'amount' => $payment->amount, 'reference' => $payment->transaction_reference, 'applied' => $payment->applied])->all(),
+        'attempts' => PaymentHash::where('fee_invoice_id', $invoice->id)->get()->map(fn ($hash) =>
+            ['hash' => $hash->hash, 'attempt' => $hash->data->pagarme_attempt ?? null, 'payment_id' => $hash->payment_id])->all(),
+        'logs' => DB::table('system_logs')->where('type_id', 9001)->where('log->invoice_id', $invoice->id)->orderBy('id')
+            ->pluck('log')->map(fn ($log) => json_decode($log, true))->all(),
+    ];
+}
+echo json_encode($result, JSON_THROW_ON_ERROR);

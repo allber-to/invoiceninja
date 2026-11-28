@@ -1,0 +1,60 @@
+<?php
+
+namespace App\PaymentDrivers\Pagarme;
+
+use App\Models\GatewayType;
+use App\Models\Payment;
+use App\Models\PaymentType;
+use App\PaymentDrivers\PagarmePaymentDriver;
+use Illuminate\Support\Facades\DB;
+
+class OrderPayment
+{
+    public function __construct(private PagarmePaymentDriver $driver) {}
+
+    public function record(array $response, string $customerId): Payment
+    {
+        $hash = $this->driver->payment_hash;
+        $attempt = (array) $hash->data->pagarme_attempt;
+        $charge = $response['charges'][0] ?? [];
+        if (count($response['charges'] ?? []) !== 1 || ($charge['currency'] ?? null) !== 'BRL'
+            || ($charge['payment_method'] ?? null) !== 'credit_card'
+            || ($charge['customer']['id'] ?? null) !== $customerId) {
+            throw new ApiException();
+        }
+        $chargeId = Payload::id($charge['id'] ?? null, 'ch');
+        $status = $charge['status'] ?? null;
+        if ($status === 'failed') {
+            $message = DeclineReason::message($charge);
+            $hash->withData('pagarme_attempt', array_replace($attempt, ['state' => 'declined', 'charge_id' => $chargeId, 'message' => $message]));
+            throw new \InvalidArgumentException($message);
+        }
+        $amount = $status === 'paid' ? ($charge['paid_amount'] ?? $charge['amount'] ?? null) : ($charge['amount'] ?? null);
+        if (! in_array($status, ['paid', 'processing', 'pending'], true) || ! is_int($amount) || $amount < 1
+            || $amount > 2147483647) {
+            throw new ApiException();
+        }
+        $hash->withData('pagarme_attempt', $attempt + ['charge_id' => $chargeId, 'amount' => $amount, 'status' => $status]);
+
+        return DB::transaction(function () use ($hash, $amount, $chargeId, $status, $attempt) {
+            // Native allocation adds the entire fee; offset its unpaid portion in the net allocation.
+            $remaining = $amount;
+            $allocations = $hash->invoices();
+            foreach ($allocations as $invoice) {
+                $fee = $invoice->invoice_id === $hash->fee_invoice->hashed_id ? (int) round($hash->fee_total * 100) : 0;
+                $cents = min((int) round($invoice->amount * 100) + $fee, $remaining);
+                $invoice->amount = ($cents - $fee) / 100;
+                $remaining -= $cents;
+            }
+            $hash->withData('invoices', $allocations);
+            $payment = $this->driver->createPayment([
+                'amount' => $amount / 100, 'transaction_reference' => $chargeId,
+                'gateway_type_id' => GatewayType::CREDIT_CARD, 'payment_type' => PaymentType::CREDIT_CARD_OTHER,
+                'idempotency_key' => $hash->hash,
+            ], $status === 'paid' ? Payment::STATUS_COMPLETED : Payment::STATUS_PENDING);
+            $hash->withData('pagarme_attempt', array_replace($attempt, ['state' => 'recorded', 'charge_id' => $chargeId, 'amount' => $amount, 'status' => $status]));
+
+            return $payment;
+        });
+    }
+}

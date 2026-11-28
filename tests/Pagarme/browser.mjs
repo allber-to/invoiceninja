@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { automaticTests } from './automatic.mjs';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -578,6 +579,8 @@ try {
   assert.equal((await state()).events.length, afterUncertain);
   assert.equal((await payments(uncertainInvoice)).length, 0);
   console.log('PASS 007 D3: HTTP 503 persiste tentativa incerta; novo PaymentHash da mesma fatura não chama o stub');
+
+  await automaticTests({ api, compose, stubControl, brazil, brl, pt });
 
   assert((await Promise.all(pendingResponses)).every(Boolean), 'Portal responses unavailable or contain sensitive values');
   assert.deepEqual(errors, []);

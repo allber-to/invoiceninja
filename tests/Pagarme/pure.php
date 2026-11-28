@@ -85,6 +85,7 @@ $mock = new MockHandler([
     new Response(412, [], json_encode(['message' => $secret])),
     new Response(200, [], 'invalid JSON'),
     new ConnectException($secret, new Request('POST', 'https://stub.invalid')),
+    new RuntimeException($secret),
     new Response(302, ['Location' => 'https://must-not-follow.invalid']),
 ]);
 $stack = HandlerStack::create($mock);
@@ -93,8 +94,9 @@ $api = new ApiClient($secret, 'https://stub.invalid/core/v5', new Client(['handl
 check($api->createCustomer($customer, 'customer-idempotency') === 'cus_Test1', 'Customer response');
 check($api->createCard('cus_Test1', 'token_Test1')['token'] === 'card_Test1', 'Card response');
 $api->deleteCard('cus_Test1', 'card_Test1');
-foreach ([412, 0, 0, 302] as $status) {
+foreach ([[412, false], [0, false], [0, true], [0, false], [302, false]] as [$status, $transportFailure]) {
     $exception = rejects(fn () => $api->createCustomer($customer), ApiException::class);
+    check($exception->transportFailure === $transportFailure, 'Only transport errors allow retry');
     check($exception->getCode() === $status && ! str_contains($exception->getMessage(), $secret) && $exception->getPrevious() === null, 'Safe errors');
 }
 $first = $history[0];
@@ -154,3 +156,16 @@ foreach (['zip_code' => 'CEP', 'cvv' => 'CVV', 'document' => 'CPF'] as $field =>
     check(str_contains($message, $expected) && ! str_contains($message, $secret), 'Safe validation mapping');
 }
 echo "PASS 007 recusas: validade, limite, CVV, bloqueio, segurança, modalidade, indisponibilidade e fallback; nunca ecoa texto remoto\n";
+
+$hash->data = (object) ['pagarme_currency' => 'BRL', 'amount_with_fee' => 123.45, 'invoices' => [['invoice_id' => 'INV008']]];
+foreach ([[], $complete['address']] as $address) {
+    $card = Payload::order($hash, 'cus_Test1', ['card_id' => 'card_Test1', 'cvv' => $testCvv, 'billing_address' => $address], 'ALLBERTO', offSession: true)['body']['payments'][0]['credit_card'];
+    check(! isset($card['card']['cvv']), 'Off-session must never include CVV, even if supplied');
+    check(isset($card['card']['billing_address']) === (bool) $address, 'Optional off-session address');
+}
+rejects(fn () => Payload::order($hash, 'cus_Test1', $newCard, 'ALLBERTO', offSession: true), InvalidArgumentException::class);
+foreach ([401, 403] as $status) {
+    $error = new ApiException($status);
+    check(! str_contains($error->getMessage(), 'autenticar') && ! str_contains($error->getMessage(), 'Pagar.me'), 'Generic payer auth error');
+}
+echo "PASS 008 payload: cartão salvo sem CVV, endereço opcional, portal preservado e 401/403 genéricos\n";

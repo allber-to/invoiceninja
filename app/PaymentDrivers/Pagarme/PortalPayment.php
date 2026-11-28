@@ -139,11 +139,11 @@ class PortalPayment
                 throw new \InvalidArgumentException(self::UNCERTAIN);
             }
             $requested = collect($hash->invoices())->first(fn ($item) => $item->invoice_id === $invoice->hashed_id);
-            // ponytail: fixed 120 s window; replace with the invoice state used at checkout when core records it.
+            // ponytail: janela heurística de 120 s; InstantPayment monta a intenção com o valor visto pelo cliente, sem registrar o estado da fatura no cálculo; fora da janela, o pior caso é antecipar com CVV parte do saldo já devido, nunca acima dele (trava e conferência de saldo); melhorar gravando esse estado no PaymentHash no core.
             if (($hash->data->pagarme_invalidated ?? false) || ! $invoice->isPayable() || $requested->amount <= 0
                 || round($requested->amount * 100) > round($invoice->balance * 100)
                 || (clone $payments)->where('payments.created_at', '>=', $hash->created_at->copy()->subSeconds(120))->exists()) {
-                throw new \InvalidArgumentException('O saldo da fatura mudou. Abra a fatura novamente.');
+                throw new \InvalidArgumentException('Esta fatura acabou de receber um pagamento. Aguarde alguns minutos e abra a fatura novamente.');
             }
         }
         $customerId = $saved?->gateway_customer_reference;

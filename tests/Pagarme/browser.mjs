@@ -533,7 +533,7 @@ try {
   const secondPartial = { ...await paymentFields(), token: savedToken.id, password: cvv };
   const beforePartial = (await state()).orders;
   await postPayment(firstPartial);
-  assert((await postPayment(secondPartial)).includes('O saldo da fatura mudou'));
+  assert((await postPayment(secondPartial)).includes('Esta fatura acabou de receber um pagamento. Aguarde alguns minutos e abra a fatura novamente.'));
   assert.equal((await state()).orders, beforePartial + 1);
   assert.equal((await payments(stalePartial)).length, 1);
   assert.equal(Number((await payments(stalePartial))[0].amount), 30);

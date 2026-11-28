@@ -169,7 +169,7 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
           assert.equal(lost.skip_logs, held.skip_logs + 1); assert.equal(lost.payments.length, 0);
           assert.deepEqual(lost.logs, held.logs);
         } else {
-          assert((await postPayment(fields)).includes('O saldo da fatura mudou'));
+          assert((await postPayment(fields)).includes('Esta fatura acabou de receber um pagamento. Aguarde alguns minutos e abra a fatura novamente.'));
         }
         await running;
         const result = await state(invoice);
@@ -193,7 +193,7 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
     assert.deepEqual((await events()).slice(before).map(event => [event.method, event.amount]), [['POST', partial * 100]]);
     before = (await events()).length;
     const message = await postPayment({ ...fields, payment_hash: hash.hash });
-    assert(message.includes('O saldo da fatura mudou') && message.includes('Abra a fatura novamente'));
+    assert(message.includes('Esta fatura acabou de receber um pagamento. Aguarde alguns minutos e abra a fatura novamente.'));
     assert.equal((await events()).length, before);
     const result = await state(invoice);
     assert.equal(result.payments.length, 1); assert.equal(Number(result.balance), 100 - partial);
@@ -212,7 +212,7 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     if (winner === 'automático') {
-      assert((await postPayment(fields)).includes('O saldo da fatura mudou'));
+      assert((await postPayment(fields)).includes('Esta fatura acabou de receber um pagamento. Aguarde alguns minutos e abra a fatura novamente.'));
     } else {
       const loser = await job(invoice);
       assert.equal(loser.skipped.length, 1); assert.equal(loser.tries, 0);
@@ -230,7 +230,7 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
     await job(invoice);
     if (isolateTimestamp) await php({ action: 'stale-checkout', invoice: invoice.id, hash: fields.payment_hash });
     before = (await events()).length;
-    assert((await postPayment(fields)).includes('O saldo da fatura mudou'));
+    assert((await postPayment(fields)).includes('Esta fatura acabou de receber um pagamento. Aguarde alguns minutos e abra a fatura novamente.'));
     assert.equal((await events()).length, before);
     const result = await state(invoice);
     assert.equal(result.payments.length, 1); assert.equal(Number(result.balance), 70);
@@ -264,10 +264,10 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
   const freshFields = await portal(freshPortal, 70);
   await php({ action: 'same-second-checkout', invoice: freshPortal.id, hash: freshFields.payment_hash });
   before = (await events()).length;
-  assert((await postPayment(freshFields)).includes('O saldo da fatura mudou'));
+  assert((await postPayment(freshFields)).includes('Esta fatura acabou de receber um pagamento. Aguarde alguns minutos e abra a fatura novamente.'));
   assert.equal((await events()).length, before);
   await php({ action: 'window-checkout', invoice: freshPortal.id, hash: freshFields.payment_hash });
-  assert((await postPayment(freshFields)).includes('Abra a fatura novamente'));
+  assert((await postPayment(freshFields)).includes('Esta fatura acabou de receber um pagamento. Aguarde alguns minutos e abra a fatura novamente.'));
   assert.equal((await events()).length, before);
   console.log('PASS 008 rodada 4 janela fixa: pagamento exatamente 120 s antes do hash bloqueia o checkout sem API; PENDING/incerto e exclusões preservados');
   await php({ action: 'fresh-checkout', invoice: freshPortal.id, hash: freshFields.payment_hash });

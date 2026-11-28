@@ -51,6 +51,38 @@ class ApiClient
         return $this->request('GET', '/orders?' . http_build_query(['code' => $code, 'customer_id' => $customerId, 'size' => 30]));
     }
 
+    public function getOrder(string $id): array
+    {
+        Payload::id($id, 'or');
+        $order = $this->request('GET', "/orders/{$id}");
+        if (($order['id'] ?? null) !== $id) {
+            throw new ApiException();
+        }
+
+        return $order;
+    }
+
+    public function getCharge(string $id): array
+    {
+        Payload::id($id, 'ch');
+        $charge = $this->request('GET', "/charges/{$id}");
+        if (($charge['id'] ?? null) !== $id) {
+            throw new ApiException();
+        }
+
+        return $charge;
+    }
+
+    public function refundCharge(string $id, int $amount, string $key): array
+    {
+        Payload::id($id, 'ch');
+        if ($amount < 1 || $amount > 2147483647) {
+            throw new ApiException();
+        }
+
+        return $this->request('DELETE', "/charges/{$id}", ['amount' => $amount], $key);
+    }
+
     private function request(string $method, string $path, #[\SensitiveParameter] ?array $body = null, ?string $idempotencyKey = null): array
     {
         $headers = ['Accept' => 'application/json'];

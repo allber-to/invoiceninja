@@ -14,13 +14,33 @@ const disconnects = new Map();
 const timeouts = new Map();
 const retryStatuses = new Map();
 let lookupHidden = false;
+let refundMode = {};
+let chargeGetStatus = 0;
+let refunds = 0;
+const refundResponses = new Map();
+const chargesWithoutOrder = new Set();
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://stub');
   const send = (status, body = {}) => {
     res.writeHead(status, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(body));
   };
-  if (url.pathname === '/__state') return send(200, { events, customers, cards, orders });
+  if (url.pathname === '/__state') return send(200, { events, customers, cards, orders, refunds });
+  if (url.pathname === '/__refund') { refundMode = Object.fromEntries(url.searchParams); return send(200); }
+  if (url.pathname === '/__charge-get') { chargeGetStatus = Number(url.searchParams.get('status')); return send(200); }
+  if (url.pathname === '/__charge') {
+    const order = [...orderResponses.values()].find(order => order.charges[0].id === url.searchParams.get('id'));
+    if (!order) return send(404);
+    const charge = order.charges[0];
+    for (const [key, value] of url.searchParams) {
+      if (['status', 'currency', 'payment_method'].includes(key)) charge[key] = value;
+      if (['amount', 'paid_amount', 'canceled_amount'].includes(key)) charge[key] = Number(value);
+      if (key === 'customer') charge.customer = { id: value };
+      if (key === 'metadata_hash') order.metadata.payment_hash = value;
+      if (key === 'no_order') chargesWithoutOrder.add(charge.id);
+    }
+    return send(200);
+  }
   if (url.pathname === '/__fail-card') { failCard = true; return send(200); }
   if (url.pathname === '/__fail-delete') { failDelete = true; return send(200); }
   if (url.pathname === '/__fail-customer') { failCustomer = true; return send(200); }
@@ -34,6 +54,39 @@ http.createServer(async (req, res) => {
   const event = { method: req.method, path: url.pathname, keys: Object.keys(body) };
   events.push(event);
   if (!req.headers.authorization?.startsWith('Basic ')) return send(401);
+  if (req.method === 'GET' && /^\/core\/v5\/orders\/or_\w+$/.test(url.pathname)) {
+    const order = [...orderResponses.values()].find(order => url.pathname.endsWith('/' + order.id));
+    return send(order ? 200 : 404, order);
+  }
+  if (/^\/core\/v5\/charges\/ch_\w+$/.test(url.pathname)) {
+    const order = [...orderResponses.values()].find(order => url.pathname.endsWith('/' + order.charges[0].id));
+    if (!order) return send(404);
+    const charge = order.charges[0];
+    const response = () => ({ ...charge, ...(chargesWithoutOrder.has(charge.id) ? {} : { order: { id: order.id } }) });
+    if (req.method === 'GET') {
+      if (chargeGetStatus) { const status = chargeGetStatus; chargeGetStatus = 0; return send(status); }
+      return send(200, response());
+    }
+    if (req.method === 'DELETE') {
+      const key = req.headers['idempotency-key'];
+      Object.assign(event, { idempotencyKey: key, amount: body.amount });
+      if (!key || !Number.isInteger(body.amount) || body.amount < 1) return send(422);
+      if (refundResponses.has(key)) return send(200, refundResponses.get(key));
+      const mode = refundMode; refundMode = {};
+      if (mode.status) return send(Number(mode.status), { message: 'Untrusted refund failure' });
+      if (!mode.unconfirmed) {
+        if ((charge.canceled_amount || 0) + body.amount > charge.paid_amount) return send(422);
+        charge.canceled_amount = (charge.canceled_amount || 0) + body.amount;
+        charge.status = charge.canceled_amount === charge.paid_amount ? 'canceled' : 'paid';
+        charge.last_transaction = { status: 'refunded', success: true };
+        refunds++;
+        refundResponses.set(key, response());
+      }
+      if (mode.timeout) await new Promise(resolve => setTimeout(resolve, 21000));
+      if (mode.disconnect) return req.socket.destroy();
+      return send(200, response());
+    }
+  }
   if (req.method === 'POST' && url.pathname === '/core/v5/customers') {
     event.idempotencyKey = req.headers['idempotency-key'];
     if (failCustomer) { failCustomer = false; return send(422, { message: 'Untrusted customer rejection details' }); }

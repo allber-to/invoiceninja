@@ -144,6 +144,18 @@ if ($mode === 'checks') {
     }
     verify(InvoiceLock::run(1, 6, fn () => true, 0), 'Owner state leaked after exception');
     echo "PASS 008 rodada 3 trava: reentrância pelo dono, isolamento entre Fibers, lease perdido bloqueado e liberação só pelo dono externo\n";
+    InvoiceLock::runMany(1, [9, 8, 9], function () {
+        foreach ([8, 9] as $id) {
+            verify(! Cache::store('redis')->lock("pagarme:invoice:1:{$id}", 120)->get(), 'Invoice lock missing');
+        }
+    });
+    verify(InvoiceLock::runMany(1, [8, 9], fn () => true), 'Multi-invoice locks not released');
+    try {
+        InvoiceLock::runMany(1, [], fn () => throw new RuntimeException('Empty operation ran'));
+        throw new RuntimeException('Empty invoice list accepted');
+    } catch (InvalidArgumentException) {
+    }
+    echo "PASS 009A trava: todas as faturas protegidas, IDs repetidos aceitos sem deadlock, liberação conjunta e lista vazia rejeitada\n";
     exit;
 }
 
@@ -178,7 +190,7 @@ if ($mode === 'audit') {
     verify(! str_contains($gateway->getRawOriginal('config'), $needles['secret']), 'Secret not encrypted');
     verify($gateway->getConfigField('secretKey') === $needles['secret'], 'Credential roundtrip');
     verify($found === [], 'Sensitive data matches in ' . implode(', ', array_keys($found)));
-    echo "PASS busca em todas as tabelas e logs: PAN=0, CVV=0, segredo em texto=0; credencial criptografada\n";
+    echo "PASS busca em todas as tabelas e logs: PAN=0, CVV=0, segredo em texto=0, corpo bruto de webhook=0; credencial criptografada\n";
     verify(DB::table('system_logs')->where('type_id', 9001)->count() >= 2, 'Missing custom failure logs');
     verify(DB::table('pagarme_customers')->count() >= 2, 'Missing persisted remote customers');
     echo "PASS logs de falha tipo 9001 e referência remota persistente\n";

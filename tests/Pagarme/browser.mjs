@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { automaticTests } from './automatic.mjs';
+import { webhookTests } from './webhook.mjs';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -58,6 +59,7 @@ const pan = '4' + '1'.repeat(15);
 const cvv = String(9900 + 97);
 const tokenizer = readFileSync(process.env.PAGARME_TOKENIZER, 'utf8');
 const pendingResponses = [];
+const responseFailures = [];
 let tokenRequests = 0;
 let backendCardPosts = 0;
 let tokenizeFailure = false;
@@ -67,7 +69,10 @@ let context;
 let page;
 const hasSensitive = text => text.includes(pan) || text.includes(secret) || new RegExp(`(?<![0-9])${cvv}(?![0-9])`).test(text);
 async function openPortal(client) {
-  if (context) await context.close();
+  if (context) {
+    await Promise.all(pendingResponses);
+    await context.close();
+  }
   context = await browser.newContext({ locale: 'pt-BR', serviceWorkers: 'block' });
   await context.route('**/*', async route => {
     const request = route.request();
@@ -113,7 +118,12 @@ async function openPortal(client) {
   page.on('pageerror', error => errors.push(error.message));
   page.on('response', response => {
     if (response.url().startsWith(base) && response.request().resourceType() === 'document' && response.status() === 200) {
-      pendingResponses.push(response.text().then(text => !hasSensitive(text), () => false));
+      pendingResponses.push(response.text().then(text => {
+        if (!hasSensitive(text)) return true;
+        responseFailures.push({ kind: 'sensitive', pan: text.includes(pan), secret: text.includes(secret),
+          cvv_standalone: new RegExp(`(?<![a-zA-Z0-9])${cvv}(?![a-zA-Z0-9])`).test(text) });
+        return false;
+      }, () => { responseFailures.push({ kind: 'unavailable' }); return false; }));
     }
   });
   await page.goto(base + '/client/key_login/' + client.contacts[0].contact_key);
@@ -621,13 +631,15 @@ try {
   assert.equal((await payments(uncertainInvoice)).length, 0);
   console.log('PASS 007 D3: HTTP 503 persiste tentativa incerta; novo PaymentHash da mesma fatura não chama o stub');
 
+  await webhookTests({ api, apiToken, base, compose, stubControl, brazil, brl, pt, checkout, paymentFields, postPayment });
+
   await automaticTests({ api, compose, stubControl, brazil, brl, pt, checkout, paymentFields, postPayment, cvv });
 
-  assert((await Promise.all(pendingResponses)).every(Boolean), 'Portal responses unavailable or contain sensitive values');
+  assert((await Promise.all(pendingResponses)).every(Boolean), 'Portal response audit failed: ' + JSON.stringify(responseFailures));
   assert.deepEqual(errors, []);
   assert(backendCardPosts >= 4 && tokenRequests >= 4);
   const audit = execFileSync('docker', [...compose.slice(1), 'exec', '-T', 'app', 'php', 'tests/Pagarme/integration.php', 'audit'], {
-    input: JSON.stringify({ pan, cvv, secret }), encoding: 'utf8',
+    input: JSON.stringify({ pan, cvv, secret, webhook: 'RAW_WEBHOOK_009A' }), encoding: 'utf8',
   });
   console.log(audit.trim());
   const logs = execFileSync('docker', [...compose.slice(1), 'logs', '--no-color'], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });

@@ -24,6 +24,17 @@ class OrderPayment
             throw new ApiException();
         }
         $chargeId = Payload::id($charge['id'] ?? null, 'ch');
+        // Callers hold every invoice lock; deduplicate before createPayment can confirm fees.
+        $existing = Payment::withTrashed()->where('company_id', $this->driver->company_gateway->company_id)
+            ->where('company_gateway_id', $this->driver->company_gateway->id)
+            ->where('transaction_reference', $chargeId)->first();
+        if ($existing) {
+            if ($existing->client_id !== $this->driver->client->id) {
+                throw new ApiException();
+            }
+
+            return $existing;
+        }
         $status = $charge['status'] ?? null;
         if ($status === 'failed') {
             $message = DeclineReason::message($charge);

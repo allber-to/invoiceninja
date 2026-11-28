@@ -286,7 +286,7 @@ class Gateway extends StaticModel
                 ]; //Helcim
             case 9001:
                 return [
-                    GatewayType::CREDIT_CARD => ['refund' => true, 'token_billing' => true, 'webhooks' => ['order.paid', 'order.payment_failed', 'order.canceled', 'charge.paid', 'charge.payment_failed', 'charge.pending', 'charge.refunded', 'charge.chargedback', 'chargeback.received']],
+                    GatewayType::CREDIT_CARD => ['refund' => true, 'token_billing' => true, 'webhooks' => \App\PaymentDrivers\Pagarme\Webhook::EVENTS],
                 ]; //Pagar.me
             default:
                 return [];

@@ -107,6 +107,27 @@ check(json_decode((string) $history[1]['request']->getBody(), true) === ['token'
 check($history[2]['request']->getMethod() === 'DELETE' && $history[2]['request']->getUri()->getPath() === '/core/v5/customers/cus_Test1/cards/card_Test1', 'Delete path');
 echo "PASS HTTP simulado: Basic Auth, TLS, timeouts, idempotência, POST/DELETE e erros sem corpo\n";
 
+$history009 = [];
+$mock009 = new MockHandler([
+    new Response(200, [], '{"id":"ch_Test009"}'),
+    new Response(200, [], '{"id":"or_Test009"}'),
+    new Response(200, [], '{"id":"ch_Test009","canceled_amount":123}'),
+    new Response(200, [], '{"id":"ch_Wrong009"}'),
+]);
+$stack009 = HandlerStack::create($mock009);
+$stack009->push(Middleware::history($history009));
+$api009 = new ApiClient($secret, 'https://stub.invalid/core/v5', new Client(['handler' => $stack009]));
+check($api009->getCharge('ch_Test009')['id'] === 'ch_Test009', 'Charge GET');
+check($api009->getOrder('or_Test009')['id'] === 'or_Test009', 'Order GET');
+$api009->refundCharge('ch_Test009', 123, 'refund-key-009');
+rejects(fn () => $api009->getCharge('ch_Test009'), ApiException::class);
+rejects(fn () => $api009->getCharge('../secret'), ApiException::class);
+rejects(fn () => $api009->refundCharge('ch_Test009', 0, 'key'), ApiException::class);
+check($history009[2]['request']->getMethod() === 'DELETE'
+    && $history009[2]['request']->getHeaderLine('Idempotency-Key') === 'refund-key-009'
+    && json_decode((string) $history009[2]['request']->getBody(), true) === ['amount' => 123], 'Refund cents/key');
+echo "PASS 009A API: GET charge/pedido confere ID; caminho inválido rejeitado; DELETE usa centavos e Idempotency-Key\n";
+
 $testCvv = (string) (100 + 23);
 $hash = new PaymentHash();
 $hash->hash = 'PaymentHash006';

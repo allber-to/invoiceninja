@@ -2,7 +2,6 @@
 
 namespace App\PaymentDrivers;
 
-use App\Exceptions\PaymentFailed;
 use App\Jobs\Util\SystemLogger;
 use App\Models\ClientGatewayToken;
 use App\Models\GatewayType;
@@ -82,7 +81,22 @@ class PagarmePaymentDriver extends BaseDriver implements LivewireMethodInterface
 
     public function refund(Payment $payment, $amount, $return_client_response = false)
     {
-        throw new PaymentFailed('O estorno pela Pagar.me ainda não está disponível.', 422);
+        return (new \App\PaymentDrivers\Pagarme\Refund($this))->run($payment, $amount);
+    }
+
+    public function processWebhookRequest(Request $request)
+    {
+        return (new \App\PaymentDrivers\Pagarme\Webhook($this))->handle($request);
+    }
+
+    public function alert(string $operation, ?Payment $payment = null, ?PaymentHash $hash = null): void
+    {
+        // Phase B adds administrator delivery here; never include remote or request bodies.
+        SystemLogger::dispatch([
+            'operation' => $operation, 'payment_id' => $payment?->id,
+            'invoice_id' => $hash?->fee_invoice_id, 'payment_hash' => $hash?->hash,
+        ], SystemLog::CATEGORY_GATEWAY_RESPONSE, SystemLog::EVENT_GATEWAY_FAILURE,
+            self::SYSTEM_LOG_TYPE, $this->client, $this->company_gateway->company);
     }
 
     public function detach(ClientGatewayToken $token)
@@ -99,12 +113,15 @@ class PagarmePaymentDriver extends BaseDriver implements LivewireMethodInterface
         }
     }
 
-    public function logFailure(string $operation, int $status): void
+    public function logFailure(string $operation, int $status, #[\SensitiveParameter] ?\Throwable $exception = null): void
     {
         SystemLogger::dispatch(
-            ['operation' => $operation, 'http_status' => $status],
+            ['operation' => $operation, 'http_status' => $status, ...($exception ? [
+                'exception_type' => $exception::class, 'exception_file' => basename($exception->getFile()),
+                'exception_line' => $exception->getLine(),
+            ] : [])],
             SystemLog::CATEGORY_GATEWAY_RESPONSE, SystemLog::EVENT_GATEWAY_FAILURE,
-            self::SYSTEM_LOG_TYPE, $this->client, $this->client->company,
+            self::SYSTEM_LOG_TYPE, $this->client, $this->company_gateway->company,
         );
     }
 }

@@ -9,6 +9,22 @@ class InvoiceLock
 {
     private static array $owners = [];
 
+    public static function runMany(int $companyId, array $invoiceIds, callable $operation): mixed
+    {
+        $invoiceIds = array_values(array_unique($invoiceIds));
+        sort($invoiceIds, SORT_NUMERIC);
+        if (! $invoiceIds) {
+            throw new \InvalidArgumentException('O pagamento não possui faturas.');
+        }
+        $lock = function (int $index) use (&$lock, $companyId, $invoiceIds, $operation) {
+            return $index < count($invoiceIds)
+                ? self::run($companyId, $invoiceIds[$index], fn () => $lock($index + 1), waitSeconds: 0)
+                : $operation();
+        };
+
+        return $lock(0);
+    }
+
     public static function run(int $companyId, int $invoiceId, callable $operation, int $waitSeconds = 5): mixed
     {
         if ($companyId <= 0 || $invoiceId <= 0) {

@@ -109,6 +109,22 @@ switch ($input['action']) {
     case 'job':
         AutoBill::dispatchSync($invoice->id, $invoice->company->db);
         break;
+    case 'setup-schedule':
+        $scheduler = App\Factory\SchedulerFactory::create($invoice->company_id, $invoice->user_id);
+        $scheduler->template = 'payment_schedule';
+        $today = now()->subSeconds($invoice->company->timezone_offset());
+        $scheduler->parameters = ['invoice_id' => $invoice->hashed_id, 'auto_bill' => true, 'schedule' => [
+            ['date' => $today->format('Y-m-d'), 'is_amount' => true, 'amount' => (float) $invoice->partial],
+            ['date' => $today->copy()->addDay()->format('Y-m-d'), 'is_amount' => true, 'amount' => 100 - $invoice->partial],
+        ]];
+        $scheduler->save();
+        $invoice->partial = 0;
+        $invoice->saveQuietly();
+        break;
+    case 'schedule':
+        App\Models\Scheduler::where('company_id', $invoice->company_id)
+            ->where('parameters->invoice_id', $invoice->hashed_id)->sole()->service()->runTask();
+        break;
     case 'prepare':
         // Pause the native job after persisting its intent, before entering the driver.
         $prepared = false;
@@ -146,9 +162,41 @@ switch ($input['action']) {
             AutoBill::dispatchSync($invoice->id, $invoice->company->db, true);
             ensure008($invoice->fresh()->auto_bill_tries === 0 && count($skipped) === 1);
             ensure008(! PaymentHash::where('fee_invoice_id', $invoice->id)->exists());
+            $service = $invoice->service();
+            ensure008($service->autoBill() === $service && $invoice->fresh()->auto_bill_tries === 0);
+            ensure008(count($skipped) === 2);
         } finally {
             $lock->release();
         }
+        break;
+    case 'late-portal-hash':
+        auth()->guard('contact')->setUser($invoice->client->contacts()->firstOrFail());
+        $gateway = $invoice->client->gateway_tokens()->where('is_default', true)->sole()->gateway;
+        $request = Illuminate\Http\Request::create('/client/payments/process', 'POST', [
+            'company_gateway_id' => $gateway->id, 'payment_method_id' => App\Models\GatewayType::CREDIT_CARD,
+            'payable_invoices' => [['invoice_id' => $invoice->hashed_id, 'amount' => $invoice->partial]],
+        ]);
+        PaymentHash::creating(function (PaymentHash $hash) {
+            if (Fiber::getCurrent()) {
+                Fiber::suspend($hash);
+            }
+        });
+        $late = new Fiber(fn () => (new App\Services\ClientPortal\InstantPayment($request))->run());
+        $intent = $late->start();
+        $partial = (float) $invoice->partial;
+        ensure008($late->isSuspended() && ! $intent->exists && $intent->created_at === null);
+        ensure008((float) $intent->invoices()[0]->amount === $partial);
+        AutoBill::dispatchSync($invoice->id, $invoice->company->db);
+        $payment = $invoice->payments()->sole();
+        $paidAt = Illuminate\Support\Carbon::parse($payment->getRawOriginal('created_at'));
+        ensure008((float) $payment->amount === $partial && (float) $invoice->fresh()->balance === 100 - $partial);
+        // Let the real clock cross the second; the hash is actually INSERTed after the payment, without backdating.
+        while (now()->timestamp <= $paidAt->timestamp) {
+            usleep(50000);
+        }
+        $late->resume();
+        ensure008($late->isTerminated() && $intent->exists && ! ($intent->fresh()->data->pagarme_invalidated ?? false));
+        ensure008($intent->created_at->gt($paidAt) && $intent->created_at->diffInSeconds($paidAt, true) < 120);
         break;
     case 'stale-checkout':
         // Isolate the timestamp guard from invalidation, as with an intent INSERTed after the payment.
@@ -159,13 +207,18 @@ switch ($input['action']) {
         break;
     case 'same-second-checkout':
     case 'fresh-checkout':
+    case 'window-checkout':
         $hash = PaymentHash::where('fee_invoice_id', $invoice->id)->where('hash', $input['hash'])->sole();
         $payment = $invoice->payments()->latest('payments.created_at')->firstOrFail();
         $hash->created_at = Illuminate\Support\Carbon::parse($payment->getRawOriginal('created_at'))->startOfSecond();
         $payment->created_at = $hash->created_at->copy()->addMicrosecond();
         $payment->saveQuietly();
         if ($input['action'] === 'fresh-checkout') {
-            $hash->created_at = $hash->created_at->copy()->addSecond();
+            $hash->created_at = $hash->created_at->copy()->addSeconds(121);
+        } elseif ($input['action'] === 'window-checkout') {
+            $hash->created_at = $hash->created_at->copy()->addSeconds(120);
+            $payment->created_at = $hash->created_at->copy()->subSeconds(120);
+            $payment->saveQuietly();
         }
         $hash->save();
         ensure008(! ($hash->data->pagarme_invalidated ?? false));
@@ -212,7 +265,15 @@ switch ($input['action']) {
 $result = ['failures' => $failures, 'mails' => $mails, 'deliveries' => $deliveries, 'skipped' => $skipped];
 if ($invoice) {
     $invoice->refresh();
+    $skipMessage = "Auto bill skipped: invoice lock busy for company {$invoice->company_id}, invoice {$invoice->id}; no attempt consumed.";
+    $skipLogs = 0;
+    foreach (glob(storage_path('logs/*')) as $file) {
+        if (is_file($file)) {
+            $skipLogs += substr_count(file_get_contents($file), $skipMessage);
+        }
+    }
     $result += ['id' => $invoice->hashed_id, 'status' => $invoice->status_id, 'balance' => $invoice->balance, 'partial' => $invoice->partial,
+        'skip_logs' => $skipLogs,
         'auto_bill' => $invoice->auto_bill_enabled, 'tries' => $invoice->auto_bill_tries,
         'payments' => $invoice->payments()->get()->map(fn ($payment) => ['status' => $payment->status_id,
             'is_deleted' => $payment->is_deleted, 'pivot_deleted_at' => $payment->pivot->deleted_at,

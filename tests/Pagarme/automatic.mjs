@@ -81,10 +81,10 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
 
   const busyInvoice = await create(); before = (await events()).length;
   const busy = await php({ action: 'busy', invoice: busyInvoice.id });
-  assert.equal(busy.tries, 0); assert.equal(busy.attempts.length, 0); assert.equal(busy.skipped.length, 1);
+  assert.equal(busy.tries, 0); assert.equal(busy.attempts.length, 0); assert.equal(busy.skipped.length, 2);
   assert.deepEqual(busy.failures, []); assert.deepEqual(busy.mails, []); assert.equal(busy.deliveries, 0);
   assert.equal((await events()).length, before);
-  console.log('PASS 008 rodada 3 job perdedor: trava ocupada encerra sem autoBill, PaymentHash, aviso ou API; auto_bill_tries permanece zero e há log');
+  console.log('PASS 008 rodada 3 job perdedor e serviço direto: trava ocupada retorna sem exceção, PaymentHash, aviso ou API; auto_bill_tries permanece zero e há log');
 
   const halfInvoice = await create(100, { partial: 50 }); before = (await orders()).length;
   await stubControl('/__order?delay=1500');
@@ -142,6 +142,64 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
     assert.deepEqual((await orders()).slice(-2).map(order => order.amount), [partial * 100, (100 - partial) * 100]);
   }
   console.log('PASS 008 rodada 3 cobrança legítima: após o job terminar, nova intenção calcula o saldo de R$ 70 ou R$ 50; integral e recorrente preservadas em C1/C2');
+
+  for (const partial of [30, 50]) {
+    for (const path of ['AutoBill', 'TriggeredActions', 'PaymentSchedule']) {
+      for (const winner of ['portal', 'automático']) {
+        const invoice = await create(100, { partial });
+        const fields = await portal(invoice, partial);
+        if (path === 'PaymentSchedule') await php({ action: 'setup-schedule', invoice: invoice.id });
+        const run = () => path === 'TriggeredActions'
+          ? api(`invoices/${invoice.id}?auto_bill=true`, 'PUT', { public_notes: 'Edição concorrente da story 008' })
+          : php({ action: path === 'PaymentSchedule' ? 'schedule' : 'job', invoice: invoice.id });
+        before = (await events()).length;
+        await stubControl('/__order?delay=3000');
+        const running = winner === 'portal' ? postPayment(fields) : run();
+        const deadline = Date.now() + 10000;
+        while ((await events()).length === before) {
+          assert(Date.now() < deadline, `${path}: vencedor não chegou ao stub`);
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        if (winner === 'portal') {
+          const held = await state(invoice);
+          assert.equal(held.tries, 0); assert.equal(held.payments.length, 0);
+          await run();
+          const lost = await state(invoice);
+          assert.equal(lost.tries, held.tries); assert.equal(lost.attempts.length, held.attempts.length);
+          assert.equal(lost.skip_logs, held.skip_logs + 1); assert.equal(lost.payments.length, 0);
+          assert.deepEqual(lost.logs, held.logs);
+        } else {
+          assert((await postPayment(fields)).includes('O saldo da fatura mudou'));
+        }
+        await running;
+        const result = await state(invoice);
+        assert.equal(result.payments.length, 1); assert.equal(Number(result.payments[0].amount), partial);
+        assert.equal(Number(result.balance), 100 - partial); assert.equal(result.tries, 0);
+        assert.equal(result.attempts.length, winner === 'portal' ? 1 : 2);
+        assert.deepEqual((await events()).slice(before).map(event => [event.method, event.amount]), [['POST', partial * 100]]);
+      }
+      console.log(`PASS 008 rodada 4 ${path} ${partial}/100 × portal nas duas ordens: um POST, um Payment, saldo correto; perdedor automático sem hash nem incremento de auto_bill_tries e com log`);
+    }
+  }
+
+  for (const partial of [30, 50]) {
+    const invoice = await create(100, { partial });
+    const fields = await portal(invoice, partial);
+    before = (await events()).length;
+    const late = await php({ action: 'late-portal-hash', invoice: invoice.id });
+    const hash = late.attempts.at(-1);
+    assert.equal(hash.invalidated, false); assert.equal(Number(hash.amount), partial); assert.equal(hash.attempt, null);
+    assert.equal(late.payments.length, 1); assert.equal(Number(late.balance), 100 - partial);
+    assert.deepEqual((await events()).slice(before).map(event => [event.method, event.amount]), [['POST', partial * 100]]);
+    before = (await events()).length;
+    const message = await postPayment({ ...fields, payment_hash: hash.hash });
+    assert(message.includes('O saldo da fatura mudou') && message.includes('Abra a fatura novamente'));
+    assert.equal((await events()).length, before);
+    const result = await state(invoice);
+    assert.equal(result.payments.length, 1); assert.equal(Number(result.balance), 100 - partial);
+    assert.equal(result.tries, 0);
+    console.log(`PASS 008 rodada 4 intenção tardia portal ${partial}/100: InstantPayment calcula, AutoBill paga, hash é INSERTado depois com relógio real; processamento pede reabertura sem API`);
+  }
 
   for (const winner of ['automático', 'portal']) {
     const invoice = await create(100, { partial: 50 });
@@ -208,11 +266,15 @@ export async function automaticTests({ api, compose, stubControl, brazil, brl, p
   before = (await events()).length;
   assert((await postPayment(freshFields)).includes('O saldo da fatura mudou'));
   assert.equal((await events()).length, before);
+  await php({ action: 'window-checkout', invoice: freshPortal.id, hash: freshFields.payment_hash });
+  assert((await postPayment(freshFields)).includes('Abra a fatura novamente'));
+  assert.equal((await events()).length, before);
+  console.log('PASS 008 rodada 4 janela fixa: pagamento exatamente 120 s antes do hash bloqueia o checkout sem API; PENDING/incerto e exclusões preservados');
   await php({ action: 'fresh-checkout', invoice: freshPortal.id, hash: freshFields.payment_hash });
   await postPayment(freshFields);
   assert.deepEqual((await events()).slice(before).map(event => [event.method, event.amount]), [['POST', 7000]]);
   assert.equal(Number((await state(freshPortal)).balance), 0);
-  console.log('PASS 008 rodada 3 precisão temporal: data do hash anterior ao Payment, inclusive no mesmo segundo, bloqueia sem API; intenção posterior pode cobrar R$ 70');
+  console.log('PASS 008 rodada 3 precisão temporal: hash anterior ao Payment, inclusive no mesmo segundo, bloqueia sem API; intenção posterior à janela de 120 s pode cobrar R$ 70');
 
   const portalPending = await create(100, { partial: 30 });
   const pendingFields = await portal(portalPending, 30);

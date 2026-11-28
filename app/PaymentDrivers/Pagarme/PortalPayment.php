@@ -139,10 +139,10 @@ class PortalPayment
                 throw new \InvalidArgumentException(self::UNCERTAIN);
             }
             $requested = collect($hash->invoices())->first(fn ($item) => $item->invoice_id === $invoice->hashed_id);
-            // shortcut: second-precision hashes may reject a fresh same-second checkout; retain microseconds to distinguish it.
+            // ponytail: fixed 120 s window; replace with the invoice state used at checkout when core records it.
             if (($hash->data->pagarme_invalidated ?? false) || ! $invoice->isPayable() || $requested->amount <= 0
                 || round($requested->amount * 100) > round($invoice->balance * 100)
-                || (clone $payments)->where('payments.created_at', '>', $hash->created_at)->exists()) {
+                || (clone $payments)->where('payments.created_at', '>=', $hash->created_at->copy()->subSeconds(120))->exists()) {
                 throw new \InvalidArgumentException('O saldo da fatura mudou. Abra a fatura novamente.');
             }
         }

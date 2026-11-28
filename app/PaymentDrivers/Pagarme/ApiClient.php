@@ -1,0 +1,82 @@
+<?php
+
+namespace App\PaymentDrivers\Pagarme;
+
+use GuzzleHttp\Client;
+use GuzzleHttp\ClientInterface;
+
+class ApiClient
+{
+    public function __construct(
+        #[\SensitiveParameter] private string $secretKey,
+        private string $baseUrl = 'https://api.pagar.me/core/v5',
+        private ClientInterface $transport = new Client(),
+    ) {}
+
+    public function createCustomer(array $customer, ?string $idempotencyKey = null): string
+    {
+        $response = $this->request('POST', '/customers', $customer, $idempotencyKey);
+
+        return Payload::id($response['id'] ?? null, 'cus');
+    }
+
+    public function createCard(string $customerId, string $token, array $address = []): array
+    {
+        Payload::id($customerId, 'cus');
+        Payload::id($token, 'token');
+        $body = ['token' => $token];
+        if ($address) {
+            $body['billing_address'] = $address;
+        }
+
+        return Payload::card($this->request('POST', "/customers/{$customerId}/cards", $body));
+    }
+
+    public function deleteCard(string $customerId, string $cardId): void
+    {
+        Payload::id($customerId, 'cus');
+        Payload::id($cardId, 'card');
+        $this->request('DELETE', "/customers/{$customerId}/cards/{$cardId}");
+    }
+
+    private function request(string $method, string $path, ?array $body = null, ?string $idempotencyKey = null): array
+    {
+        $headers = ['Accept' => 'application/json'];
+        if ($idempotencyKey !== null) {
+            $headers['Idempotency-Key'] = $idempotencyKey;
+        }
+        $options = [
+            'auth' => [$this->secretKey, ''],
+            'headers' => $headers,
+            'verify' => true,
+            'connect_timeout' => 5,
+            'timeout' => 20,
+            'allow_redirects' => false,
+            'http_errors' => false,
+        ];
+        if ($body !== null) {
+            $options['json'] = $body;
+        }
+
+        try {
+            $response = $this->transport->request($method, rtrim($this->baseUrl, '/') . $path, $options);
+        } catch (\Throwable) {
+            // Transport exceptions can contain credentials and request/response bodies.
+            throw new ApiException();
+        }
+
+        $status = $response->getStatusCode();
+        if ($status < 200 || $status >= 300) {
+            throw new ApiException($status);
+        }
+        if ($status === 204) {
+            return [];
+        }
+        $decoded = json_decode((string) $response->getBody(), true);
+        if (! is_array($decoded)) {
+            throw new ApiException();
+        }
+
+        return $decoded;
+    }
+}

@@ -1,0 +1,46 @@
+Execução local: 28/11/2026
+Comando: PLAYWRIGHT_MODULE=/Users/luizgustavoavila/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs python3 tests/Pagarme/run.py
+Docker: --context desktop-linux
+Imagem: invoiceninja/invoiceninja-debian@sha256:05efd0913eb0d72d0246ec96d6cb6adf5ac3d3e59b9b91514b9f64b892f21c92
+PHP da imagem oficial: 8.5.12; lógica pura: php:8.3-cli (8.3.36)
+Script oficial consultado: https://checkout.pagar.me/v1/tokenizecard.js
+SHA-256 do script consultado: bc7c3b7b24df5626dd3c81cf85c568b0714fa4a475a4e86f141e1d7b93712501
+Saída resumida da última execução (exit 0):
+
+Gateway Pagar.me 9001 disponível; cache invalidado.
+No syntax errors detected in app/Console/Commands/PagarmeEnsureGateway.php
+No syntax errors detected in app/Models/Gateway.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/ApiClient.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/ApiException.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/CreditCard.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/GatewayRegistration.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/InvoiceLock.php
+No syntax errors detected in app/PaymentDrivers/Pagarme/Payload.php
+No syntax errors detected in app/PaymentDrivers/PagarmePaymentDriver.php
+No syntax errors detected in database/migrations/2026_11_28_000006_add_pagarme_gateway.php
+No syntax errors detected in resources/views/portal/ninja2020/gateways/pagarme/authorize.blade.php
+No syntax errors detected in resources/views/portal/ninja2020/gateways/pagarme/unavailable.blade.php
+No syntax errors detected in tests/Pagarme/integration.php
+No syntax errors detected in tests/Pagarme/pure.php
+PASS php -l: 14 arquivos
+PASS getMethods: cartão, refund, token_billing e eventos
+PASS documento, fallback e payload de cliente sem dados fictícios
+PASS mapeamento de cartão e rejeição de respostas inválidas
+PASS HTTP simulado: Basic Auth, TLS, timeouts, idempotência, POST/DELETE e erros sem corpo
+PASS pedido em 1x, centavos, descritor, metadata e idempotência; PHP 8.3.36
+PASS /api/v1/statics: gateway 9001 visível, três credenciais e capacidades
+LIMITAÇÃO critério 7: API administrativa nativa retorna secretKey para edição; não impresso nem persistido pela suíte
+PASS migração aplicada, reexecutada duas vezes, cache invalidado e credenciais preservadas
+PASS trava Redis por fatura: exclusão, liberação após erro e isolamento de empresa
+PASS cadastro pelo portal: script oficial, somente token ao backend; card_id/customer_id/meta e exibição
+PASS segundo cartão reutiliza customer_id e se torna o único padrão
+PASS remoção pelo portal: DELETE no stub e registro local removido
+PASS falha de DELETE remoto: remoção local preservada e log seguro
+PASS sem CPF/CNPJ: formulário bloqueado e POST direto sem chamada ao stub
+PASS CNPJ alternativo, recusa 412, customer_id persistido e reutilizado na nova tentativa
+PASS erro de tokenização/script indisponível: nenhuma chamada de cadastro ao backend
+PASS busca em todas as tabelas e logs: PAN=0, CVV=0, segredo em texto=0; credencial criptografada
+PASS logs de falha tipo 9001 e referência remota persistente
+PASS busca em logs dos containers e respostas do portal: PAN=0, CVV=0, segredo=0
+PASS integração real local; 5 tokenizações interceptadas, zero chamadas à API externa
+PASS limpeza: containers e volumes exclusivos da story removidos

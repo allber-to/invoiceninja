@@ -1,0 +1,67 @@
+--- a/src/pages/settings/gateways/create/Create.tsx
++++ b/src/pages/settings/gateways/create/Create.tsx
+@@ -60,6 +60,7 @@
+ ];
+
+ export const gatewaysDetails = [
++  { name: 'pagarme', key: 'a11be7009001c0de5a6a7e0000000001' },
+   { name: 'stripe', key: 'd14dd26a37cecc30fdd65700bfb55b23' },
+   { name: 'stripe', key: 'd14dd26a47cecc30fdd65700bfb67b34' },
+   { name: 'paypal_platform', key: '80af24a6a691230bbec33e930ab40666' },
+@@ -495,9 +496,10 @@
+         <div className="flex flex-wrap gap-4">
+           {filteredGateways.map(
+             (gateway, index) =>
+-              availableGatewayLogos.includes(
+-                getGatewayNameByKey(gateway.key)
+-              ) && (
++              (gateway.provider === 'Pagarme' ||
++                availableGatewayLogos.includes(
++                  getGatewayNameByKey(gateway.key)
++                )) && (
+                 <Card
+                   key={index}
+                   className="w-52 shadow-sm"
+@@ -508,16 +510,22 @@
+                       className="flex justify-center items-center border-b w-full h-28"
+                       style={{ borderColor: colors.$20 }}
+                     >
+-                      <GatewayTypeIcon
+-                        name={
+-                          getGatewayNameByKey(gateway.key) as GatewayLogoName
+-                        }
+-                        style={{
+-                          width:
+-                            getGatewayWidth(getGatewayNameByKey(gateway.key)) ||
+-                            150,
+-                        }}
+-                      />
++                      {gateway.provider === 'Pagarme' ? (
++                        <span role="img" aria-label="Pagar.me" className="text-3xl font-semibold">
++                          pagar.me
++                        </span>
++                      ) : (
++                        <GatewayTypeIcon
++                          name={
++                            getGatewayNameByKey(gateway.key) as GatewayLogoName
++                          }
++                          style={{
++                            width:
++                              getGatewayWidth(getGatewayNameByKey(gateway.key)) ||
++                              150,
++                          }}
++                        />
++                      )}
+                     </div>
+
+                     <div
+--- a/src/pages/settings/system-logs/SystemLog.tsx
++++ b/src/pages/settings/system-logs/SystemLog.tsx
+@@ -169,6 +169,7 @@
+   ];
+
+   const types: Category[] = [
++    { id: 9001, name: 'Pagar.me' },
+     { id: 300, name: t('paypal') },
+     { id: 301, name: t('payment_type_stripe') },
+     { id: 302, name: t('ledger') },

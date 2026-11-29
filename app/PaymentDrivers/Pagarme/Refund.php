@@ -11,6 +11,16 @@ class Refund
 {
     public function __construct(private PagarmePaymentDriver $driver) {}
 
+    public static function clearCompletedIntent(PaymentHash $hash, Payment $payment, int $remote): bool
+    {
+        $target = $hash->data->pagarme_refund->target ?? null;
+        if (! is_int($target) || $target <= 0 || $remote < $target || (int) round($payment->refunded * 100) < $target) {
+            return false;
+        }
+        $hash->withData('pagarme_refund', null);
+        return true;
+    }
+
     public static function total(array $charge, Payment $payment): int
     {
         $paid = $charge['paid_amount'] ?? $charge['amount'] ?? null;

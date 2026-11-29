@@ -1,22 +1,24 @@
-Story 009 — Fase B — correção R1
-Base: 5a143991d; branch luizstay/feat-pagarme.
-Execução final integral em 28/11/2026 (America/Sao_Paulo).
+Story 009 — Fase B — correção R2
+Base: e510bb202; branch luizstay/feat-pagarme.
+Execução final integral em 29/11/2026 (America/Sao_Paulo).
 Comando: PLAYWRIGHT_MODULE=/Users/luizgustavoavila/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright/index.mjs python3 -I tests/Pagarme/run.py
-Resultado: 162 PASS (grupos de assertivas), saída 0; duração aproximada 745.65 s.
+Resultado: 171 PASS (grupos de assertivas), incluindo 9 grupos novos R2; saída 0; duração 758.63 s (12min39s).
 
 Notas de verificação:
-- SIGKILL real em scheduler/worker; TTLs Redis originais conferidos antes de acelerar a expiração no teste. Sem espera de 50 minutos reais.
-- A sonda numérica do Carbon registra o defeito conhecido do runtime como diagnóstico; assertivas contábeis/rollback/resolver continuam obrigatórias.
-- O marcador numérico de CVV coincidiu com parte de uma referência SHA-256 sem dados de cartão. A auditoria agora distingue hashes completos; testes positivos continuam exigindo detecção de CVV em JSON/formulário/texto. PAN/chave/corpo bruto continuam examinados integralmente.
-- Uma otimização por paymentables foi rejeitada pela regressão: o core remove esses vínculos. A guarda conserva o JSON e filtra hashes liberados.
-- Fixtures corrigidas durante as reexecuções: metadata original, tipos nativos de flag/PID e restauração da barreira original de 20 s. Uma execução obsoleta foi encerrada com SIGINT após ajustar a auditoria; containers/volumes foram removidos normalmente.
-- Sem API real, WHMCS, cPanel, EasyPanel, 010/011, push, PR ou deploy. Containers/volumes exclusivos removidos ao final.
+- Alterações sem commit da execução interrompida revisadas e reaproveitadas. Docker iniciado; somente containers, volumes e redes do projeto de testes allberto-pagarme-006 remanescentes foram removidos antes da suíte. Runner preservado.
+- confirmedLater: R$ 10 sem confirmação e sem contabilização inicial; webhook confirma, contabiliza e encerra a intenção. Duas conciliações aos 31/91 minutos sem pendência, alerta/e-mail, GET ou reaplicação financeira. Conciliação também limpa intenção ainda false quando remoto e contabilidade já atingiram o alvo.
+- Cinco alertas episódicos: segunda intenção ou motivo no mesmo Payment gera novo log/e-mail; replay não repete. Contradições sem Payment também são diferenciadas pelo motivo.
+- Alerta 2: duas reativações/tentativas reais de AutoBill renovam o alerta; harness fixa três tentativas com auto-bill ligado, pois o esgotamento nativo desliga a cobrança automática (alerta 1 preservado).
+- Core sem alteração em relação a e510bb202: Kernel.php, Gateway.php e InvoiceService.php preservados. Regressões 006/007/008/009A e regra de CVV preservadas.
+- Sonda numérica Carbon registra o defeito conhecido do runtime como diagnóstico; assertivas contábeis, rollback e resolver permanecem obrigatórias. Sem alteração de runtime/vendor/imagem.
+- Auditoria de PAN/CVV/segredo/corpo bruto zerada; nenhuma chamada à API externa. Containers e volumes exclusivos removidos ao término.
 
-Saída integral da execução final (somente espaços no fim das linhas normalizados):
- Network allberto-pagarme-006_backend Creating
- Network allberto-pagarme-006_backend Created
+Saída integral do runner (espaços no fim das linhas normalizados):
+
  Network allberto-pagarme-006_edge Creating
  Network allberto-pagarme-006_edge Created
+ Network allberto-pagarme-006_backend Creating
+ Network allberto-pagarme-006_backend Created
  Volume allberto-pagarme-006_mysql_data Creating
  Volume allberto-pagarme-006_mysql_data Created
  Volume allberto-pagarme-006_redis_data Creating
@@ -25,24 +27,24 @@ Saída integral da execução final (somente espaços no fim das linhas normaliz
  Volume allberto-pagarme-006_app_public Created
  Volume allberto-pagarme-006_app_storage Creating
  Volume allberto-pagarme-006_app_storage Created
+ Container allberto-pagarme-006-redis-1 Creating
  Container allberto-pagarme-006-mysql-1 Creating
  Container allberto-pagarme-006-pagarme-stub-1 Creating
- Container allberto-pagarme-006-redis-1 Creating
- Container allberto-pagarme-006-mysql-1 Created
  Container allberto-pagarme-006-pagarme-stub-1 Created
+ Container allberto-pagarme-006-mysql-1 Created
  Container allberto-pagarme-006-redis-1 Created
  Container allberto-pagarme-006-app-1 Creating
  Container allberto-pagarme-006-app-1 Created
  Container allberto-pagarme-006-nginx-1 Creating
  Container allberto-pagarme-006-nginx-1 Created
- Container allberto-pagarme-006-redis-1 Starting
- Container allberto-pagarme-006-mysql-1 Starting
  Container allberto-pagarme-006-pagarme-stub-1 Starting
- Container allberto-pagarme-006-pagarme-stub-1 Started
+ Container allberto-pagarme-006-mysql-1 Starting
+ Container allberto-pagarme-006-redis-1 Starting
  Container allberto-pagarme-006-mysql-1 Started
  Container allberto-pagarme-006-redis-1 Started
  Container allberto-pagarme-006-redis-1 Waiting
  Container allberto-pagarme-006-mysql-1 Waiting
+ Container allberto-pagarme-006-pagarme-stub-1 Started
  Container allberto-pagarme-006-redis-1 Healthy
  Container allberto-pagarme-006-mysql-1 Healthy
  Container allberto-pagarme-006-app-1 Starting
@@ -51,16 +53,16 @@ Saída integral da execução final (somente espaços no fim das linhas normaliz
  Container allberto-pagarme-006-app-1 Healthy
  Container allberto-pagarme-006-nginx-1 Starting
  Container allberto-pagarme-006-nginx-1 Started
+ Container allberto-pagarme-006-app-1 Waiting
+ Container allberto-pagarme-006-nginx-1 Waiting
  Container allberto-pagarme-006-mysql-1 Waiting
  Container allberto-pagarme-006-redis-1 Waiting
  Container allberto-pagarme-006-pagarme-stub-1 Waiting
- Container allberto-pagarme-006-app-1 Waiting
- Container allberto-pagarme-006-nginx-1 Waiting
- Container allberto-pagarme-006-pagarme-stub-1 Healthy
  Container allberto-pagarme-006-redis-1 Healthy
  Container allberto-pagarme-006-nginx-1 Healthy
  Container allberto-pagarme-006-mysql-1 Healthy
  Container allberto-pagarme-006-app-1 Healthy
+ Container allberto-pagarme-006-pagarme-stub-1 Healthy
 
    INFO  Nothing to migrate.
 
@@ -154,7 +156,7 @@ PASS 007 D4/taxa: pedido 12545 inclui taxa de 200; captura de 100 gera Payment/a
 PASS 007 HTTP 422: recusa segura sem pagamento; novo checkout pode corrigir e tentar novamente
 PASS 008 R4 regressão portal: HTTP 401/403 informa indisponibilidade do serviço sem culpar cartão/cadastro
 PASS 007 D3: HTTP 503 persiste tentativa incerta; novo PaymentHash da mesma fatura não chama o stub
-0   *    * * *  php artisan pagarme:reconcile  Next Due: 10 minutes from now
+0   *    * * *  php artisan pagarme:reconcile  Next Due: 18 minutes from now
 PASS 009B agendamento: schedule:list registra pagarme:reconcile a cada hora
 PASS 009B C8: uncertain, órfã >30 min recuperam um Payment; replay sem POST ou dinheiro duplicado
 PASS 009B C8 órfã recente: não consulta nem libera antes de 30 min; depois recupera
@@ -165,17 +167,25 @@ PASS 009B C11 lista ambígua: referência também ambígua bloqueia, alerta/e-ma
 PASS 009B ausência inconclusiva: 404 de charge conhecida mantém bloqueio
 PASS 009B R1 C11 paginação: uma consulta por referência própria, bloqueio e resolução manual validada por charge; sem busca legada
 PASS 009B R1 CLI manual: referência ambígua resolve com charge validada; valor/moeda/metadata/cliente/charge alheia rejeitados; replay sem duplicação
+PASS 009B R2 motivo inconclusivo: nova contradição na mesma tentativa gera segundo alerta/e-mail; replay silencioso
 PASS 009B R1 failed padrão: paid_amount ausente ou zero termina declined/remote_released; resposta contraditória alerta uma vez e bloqueia sem exceção
 PASS 009B PENDING sem webhook: em análise não alerta; pagamento aprovado conclui; uncertain remoto pendente vira um PENDING
 DIAGNÓSTICO 009B: fábrica numérica Carbon do runtime fixado falhou no harness; resolver contornado e assertivas contábeis permanecem obrigatórios (revisar na 010)
 PASS 009B alerta 3/reversão: HTTP 503 com rollback integral, falha repetida no CLI alerta uma vez; CLI reprocessa e reabre fatura; resolver restaurado; fábrica numérica registrada como diagnóstico
 PASS 009B intenções: confirmada parcial alerta; parada faz GET, só libera remoto zero; estorno parcial permanece bloqueado; recente não alerta
 PASS 009B R1 intenção concluída: limpeza após contabilização integral; próxima rodada não seleciona nem faz GET
+PASS 009B R2 conciliação concluída: intenção ainda false, remoto e contabilidade integrais encerram com um GET; segunda rodada sem alerta, GET ou dinheiro repetido
+PASS 009B R2 episódios refund_incomplete: segunda intenção no mesmo Payment gera segundo log/e-mail; replay não repete
+PASS 009B R2 episódios refund_stalled: segunda intenção no mesmo Payment gera segundo log/e-mail; replay não repete
+PASS 009B R2 episódios refund_remote_detected: segunda intenção no mesmo Payment gera segundo log/e-mail; replay não repete
+PASS 009B R2 episódios reconcile_inconclusive: duas intenções no mesmo Payment com o mesmo motivo alertam separadamente; replay silencioso
+PASS 009B R2 episódios deleted_payment_remote_active: paga e cancelada parcialmente geram dois alertas/e-mails no mesmo Payment; replay silencioso e bloqueio preservado
 PASS 009B exclusão local/CLI: charge paga continua bloqueada; GET de cancelamento integral libera, sem ressuscitar Payment
 PASS 009B C9 recurring_auto_bill_disabled: log 9001 e MAIL_MAILER=log ao administrador; deduplicação persistente em outro processo
 PASS 009B C9 auto_bill_exhausted: log 9001 e MAIL_MAILER=log ao administrador; deduplicação persistente em outro processo
 PASS 009B C9 auto_bill_small_balance: log 9001 e MAIL_MAILER=log ao administrador; deduplicação persistente em outro processo
 PASS 009B R1 alerta 1: reativação e novo esgotamento real do AutoBill geram nova situação; automático grava started_at no POST e mantém ausência de CVV
+PASS 009B R2 alerta 2: reativação e nova tentativa real do AutoBill renovam o alerta de esgotamento; dois logs/e-mails e replay silencioso
 PASS 009B C9 negativos: fatura avulsa desligada, duas tentativas e R$ 1 não alertam; centavos com auto-bill desligado não alertam
 PASS 009B C10 alertas 4/7: valor excedente e moeda divergente sem Payment; log/e-mail uma vez; captura exata sem alerta
 PASS 009B R1 alerta 5 por evento: parcial seguido de chargeback na mesma fatura gera dois logs/dois e-mails; replay não repete dinheiro ou envio
@@ -183,7 +193,7 @@ PASS 009B C10 alerta 8: 401/403 uma vez por empresa/hora, renova na hora seguint
 PASS 009B R1 e-mail fora da trava: MessageSending adquire a trava da fatura; entrega: falha do mailer mantém destinatário pendente; próxima conciliação envia sem duplicar log ou e-mail
 PASS 009B alertas herdados: unmatched_order, ambiguous_order e incompatible_attempt/balance com e-mail e deduplicação após replay HTTP
 PASS 009B sobreposição: trava global impede segunda conciliação inclusive por CLI
-PASS 009B R1 SIGKILL real: scheduler e worker mortos durante gravação; travas órfãs TTL=2998/2998/118s (<1h), CLI bloqueado antes de expirar; TTL acelerado no teste, próxima rodada executa e replay mantém um Payment/zero POST
+PASS 009B R1 SIGKILL real: scheduler e worker mortos durante gravação; travas órfãs TTL=2998/2999/119s (<1h), CLI bloqueado antes de expirar; TTL acelerado no teste, próxima rodada executa e replay mantém um Payment/zero POST
 PASS 009B destinatários: proprietário e administrador ativos recebem uma vez; membro comum e vínculo excluído não recebem
 PASS 009B concorrência: conciliação × job do cron AutoBill × webhook × portal sob trava da fatura, um Payment e R$ 123,45 uma vez
 PASS 009A C1: status/valor/moeda forjados não alteram PENDING; desconhecido e ID inválido sem API; GET 503 sem efeito e 404 ignorado; resposta sem corpo refletido
@@ -197,6 +207,7 @@ PASS 009A C5: timeout real de 20 s consulta GET; só confirma com canceled_amoun
 PASS 009A C6: estorno externo parcial/total e ambos os eventos de chargeback refletem apenas o delta via refundPayment/via_webhook e geram alerta 5 sem duplicação
 PASS 009A concorrência: webhook e outro estorno bloqueados entre confirmação remota e gravação nativa; depois da gravação, replay sem dupla contagem
 PASS 009A estorno incerto: devolução externa intermediária não autoriza nova chave para o mesmo total; nenhuma segunda chamada DELETE e aplicação apenas do delta confirmado
+PASS 009B R2 intenção tardia: webhook confirma R$ 10 e encerra intenção; duas conciliações após 30 min sem pendência, alerta, GET ou reaplicação financeira
 PASS 009A R1 alerta 5: intenção do painel confirmada só por webhook não é externa; delta além do alvo gera alerta
 PASS 009A R1 concorrência painel × painel: Payments 50+50; pausa após retorno do driver; estornos 10+20, saldo 30, pago 70, cliente e aplicações consistentes
 PASS 009A R1 concorrência painel × webhook: Payments 50+50; pausa após retorno do driver; estornos 10+20, saldo 30, pago 70, cliente e aplicações consistentes
@@ -265,8 +276,8 @@ PASS busca em todas as tabelas e logs: PAN=0, CVV=0, segredo em texto=0, corpo b
 PASS logs de falha tipo 9001 e referência remota persistente
 PASS busca em logs dos containers e respostas do portal: PAN=0, CVV=0, segredo=0
 PASS integração real local; 14 tokenizações interceptadas, zero chamadas à API externa
- Container allberto-pagarme-006-nginx-1 Stopping
  Container allberto-pagarme-006-pagarme-stub-1 Stopping
+ Container allberto-pagarme-006-nginx-1 Stopping
  Container allberto-pagarme-006-nginx-1 Stopped
  Container allberto-pagarme-006-nginx-1 Removing
  Container allberto-pagarme-006-nginx-1 Removed
@@ -285,16 +296,16 @@ PASS integração real local; 14 tokenizações interceptadas, zero chamadas à 
  Container allberto-pagarme-006-mysql-1 Stopped
  Container allberto-pagarme-006-mysql-1 Removing
  Container allberto-pagarme-006-mysql-1 Removed
- Volume allberto-pagarme-006_app_public Removing
+ Network allberto-pagarme-006_backend Removing
  Network allberto-pagarme-006_edge Removing
  Volume allberto-pagarme-006_app_storage Removing
+ Volume allberto-pagarme-006_app_public Removing
  Volume allberto-pagarme-006_redis_data Removing
  Volume allberto-pagarme-006_mysql_data Removing
- Network allberto-pagarme-006_backend Removing
- Volume allberto-pagarme-006_app_public Removed
  Volume allberto-pagarme-006_app_storage Removed
- Volume allberto-pagarme-006_mysql_data Removed
  Volume allberto-pagarme-006_redis_data Removed
- Network allberto-pagarme-006_edge Removed
+ Volume allberto-pagarme-006_app_public Removed
+ Volume allberto-pagarme-006_mysql_data Removed
  Network allberto-pagarme-006_backend Removed
+ Network allberto-pagarme-006_edge Removed
 PASS limpeza: containers e volumes exclusivos da story removidos

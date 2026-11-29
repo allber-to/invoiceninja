@@ -211,6 +211,7 @@ export async function webhookTests({ browser, api, apiToken, base, compose, stub
   php({ action: 'finish-gap', invoice: gap.id });
   assert.equal((await webhook(gap, 'charge.refunded')).status, 200);
   assert.equal(state(gap).payment.refunded, 10); assert.equal(state(gap).balance, 10);
+  assert.equal(state(gap).refund_intent, null);
   console.log('PASS 009A concorrência: webhook e outro estorno bloqueados entre confirmação remota e gravação nativa; depois da gravação, replay sem dupla contagem');
 
   const changed = await create();
@@ -219,6 +220,7 @@ export async function webhookTests({ browser, api, apiToken, base, compose, stub
   await remote(changed, { canceled_amount: 500 });
   assert.equal((await webhook(changed, 'charge.refunded')).status, 200);
   assert.equal(state(changed).payment.refunded, 5);
+  assert.equal(state(changed).refund_intent.target, 1000);
   assert.equal(state(changed).logs.filter(log => log.operation === 'external_refund_or_chargeback').length, 1);
   before = (await events()).length;
   assert.equal((await refund(changed, 5)).status, 422);
@@ -226,17 +228,36 @@ export async function webhookTests({ browser, api, apiToken, base, compose, stub
   await remote(changed, { canceled_amount: 1000 });
   assert.equal((await webhook(changed, 'charge.refunded')).status, 200);
   assert.equal(state(changed).payment.refunded, 10); assert.equal(state(changed).balance, 10);
+  assert.equal(state(changed).refund_intent, null);
   assert.equal(state(changed).logs.filter(log => log.operation === 'external_refund_or_chargeback').length, 1);
   console.log('PASS 009A estorno incerto: devolução externa intermediária não autoriza nova chave para o mesmo total; nenhuma segunda chamada DELETE e aplicação apenas do delta confirmado');
 
   const confirmedLater = await create();
   await stubControl('/__refund?unconfirmed=1');
   safeError(await refund(confirmedLater, 10));
+  assert.equal(state(confirmedLater).refund_intent.confirmed, false);
+  assert.equal(state(confirmedLater).payment.refunded, 0);
   await remote(confirmedLater, { canceled_amount: 1000 });
   assert.equal((await webhook(confirmedLater, 'charge.refunded')).status, 200);
   local = state(confirmedLater);
   assert.equal(local.balance, 10); assert.equal(local.payment.refunded, 10);
   assert(!local.logs.some(log => log.operation === 'external_refund_or_chargeback'));
+  assert.equal(local.refund_intent, null);
+  before = (await events()).length;
+  for (const minutes of [31, 91]) {
+    const reconciled = JSON.parse(execFileSync('docker', [...compose.slice(1), 'exec', '-T', 'app', 'php', '-d', 'zend.assertions=1', '-d', 'assert.exception=1', 'tests/Pagarme/reconcile.php'], {
+      input: JSON.stringify({ action: 'run', invoice: confirmedLater.id, clock: new Date(Date.now() + minutes * 60000).toISOString() }), encoding: 'utf8',
+    }));
+    assert.equal(reconciled.exit, 0); assert.equal(reconciled.intent, null);
+    assert.match(reconciled.output, /Nenhuma pendência Pagar.me/);
+    assert.equal(reconciled.logs.length, 0); assert.equal(reconciled.mails.length, 0);
+    const after = state(confirmedLater);
+    for (const field of ['balance', 'paid_to_date', 'client_balance', 'client_paid', 'payment', 'applications', 'cash_events']) {
+      assert.deepEqual(after[field], local[field], field);
+    }
+  }
+  assert.equal((await events()).length, before);
+  console.log('PASS 009B R2 intenção tardia: webhook confirma R$ 10 e encerra intenção; duas conciliações após 30 min sem pendência, alerta, GET ou reaplicação financeira');
   await remote(confirmedLater, { canceled_amount: 1500 });
   assert.equal((await webhook(confirmedLater, 'charge.refunded')).status, 200);
   assert.equal(state(confirmedLater).logs.filter(log => log.operation === 'external_refund_or_chargeback').length, 1);

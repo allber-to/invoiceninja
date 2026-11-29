@@ -213,6 +213,7 @@ class Webhook
             $payment->service()->completePendingPayment();
         }
         if ($total <= $local) {
+            Refund::clearCompletedIntent($hash, $payment, $total);
             return;
         }
         $remaining = $total - $local;
@@ -233,6 +234,7 @@ class Webhook
                 'amount' => ($total - $local) / 100, 'invoices' => $allocations, 'date' => now()->toDateString(),
                 'gateway_refund' => false, 'via_webhook' => true, 'email_receipt' => false,
             ]);
+            Refund::clearCompletedIntent($hash, $payment->fresh(), $total);
             if ($status === 'chargedback' || ! isset($intent['before'], $intent['target'])
                 || $local < $intent['before'] || $total !== $intent['target']) {
                 $this->driver->alert('external_refund_or_chargeback', $payment, $hash, reference: $event);

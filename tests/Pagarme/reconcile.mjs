@@ -133,6 +133,10 @@ export async function reconcileTests({ api, compose, stubControl, brazil, brl, p
   const undecided = await create({}, { status: 'failed' }); await remote(undecided, { paid_amount: 1 });
   result = await run(undecided); assert.equal(result.exit, 0); assert.equal(result.state, 'uncertain'); checkAlert(result, 'reconcile_inconclusive');
   checkAlert(await run(undecided), 'reconcile_inconclusive');
+  await remote(undecided, { paid_amount: 2 });
+  result = await run(undecided); checkAlert(result, 'reconcile_inconclusive', 2); assert.equal(result.mails.length, 1);
+  result = await run(undecided); checkAlert(result, 'reconcile_inconclusive', 2); assert.equal(result.mails.length, 0);
+  console.log('PASS 009B R2 motivo inconclusivo: nova contradição na mesma tentativa gera segundo alerta/e-mail; replay silencioso');
   console.log('PASS 009B R1 failed padrão: paid_amount ausente ou zero termina declined/remote_released; resposta contraditória alerta uma vez e bloqueia sem exceção');
 
   const pending = await create({ record: true }, { status: 'pending' });
@@ -182,10 +186,53 @@ export async function reconcileTests({ api, compose, stubControl, brazil, brl, p
   assert.equal(result.logs.length, 0);
   console.log('PASS 009B R1 intenção concluída: limpeza após contabilização integral; próxima rodada não seleciona nem faz GET');
 
+  const appliedLater = await create({ record: true });
+  await mutate(appliedLater, { local_refund: 10, intent: { before: 0, target: 1000, confirmed: false } });
+  await remote(appliedLater, { canceled_amount: 1000 });
+  before = (await events()).length;
+  result = await run(appliedLater); assert.equal(result.intent, null); assert.equal(result.logs.length, 0); assert.equal(result.mails.length, 0);
+  assert.equal(result.payment.refunded, 10); assert.equal(result.balance, 10);
+  assert.equal((await events()).length, before + 1);
+  result = await run(appliedLater); assert.equal(result.intent, null); assert.equal(result.logs.length, 0); assert.equal(result.mails.length, 0);
+  assert.equal(result.payment.refunded, 10); assert.equal(result.balance, 10); assert.equal((await events()).length, before + 1);
+  assert.match(result.output, /Nenhuma pendência Pagar.me/);
+  console.log('PASS 009B R2 conciliação concluída: intenção ainda false, remoto e contabilidade integrais encerram com um GET; segunda rodada sem alerta, GET ou dinheiro repetido');
+
+  for (const [invoice, operation] of [[partial, 'refund_incomplete'], [stalled, 'refund_stalled'], [refunded, 'refund_remote_detected']]) {
+    const beforeCents = invoice === partial ? 2000 : invoice === refunded ? 1000 : 0;
+    if (beforeCents) {
+      await mutate(invoice, { local_refund: 10 }); await remote(invoice, { canceled_amount: beforeCents });
+      assert.equal((await run(invoice)).intent, null);
+    }
+    await mutate(invoice, { intent: { before: beforeCents, target: beforeCents + 2000, confirmed: invoice === partial } });
+    if (invoice === refunded) await remote(invoice, { canceled_amount: beforeCents + 500 });
+    result = await run(invoice); checkAlert(result, operation, 2);
+    assert.equal(result.mails.filter(m => m.subject.endsWith(operation)).length, 1);
+    result = await run(invoice); checkAlert(result, operation, 2); assert.equal(result.mails.length, 0);
+    console.log(`PASS 009B R2 episódios ${operation}: segunda intenção no mesmo Payment gera segundo log/e-mail; replay não repete`);
+  }
+
+  const inconclusiveRefund = await create({ record: true });
+  for (let episode = 1; episode <= 2; episode++) {
+    await mutate(inconclusiveRefund, { intent: { before: 0, target: episode * 1000, confirmed: false } });
+    await remote(inconclusiveRefund, { status: 'processing' });
+    result = await run(inconclusiveRefund); checkAlert(result, 'reconcile_inconclusive', episode);
+    assert.equal(result.mails.filter(m => m.subject.endsWith('reconcile_inconclusive')).length, 1);
+    result = await run(inconclusiveRefund); checkAlert(result, 'reconcile_inconclusive', episode); assert.equal(result.mails.length, 0);
+    await remote(inconclusiveRefund, { status: 'paid', canceled_amount: 0 });
+    assert.equal((await run(inconclusiveRefund)).intent, null);
+  }
+  console.log('PASS 009B R2 episódios reconcile_inconclusive: duas intenções no mesmo Payment com o mesmo motivo alertam separadamente; replay silencioso');
+
   const deleted = await create({ record: true });
   await mutate(deleted, { delete: true });
   assert.equal((await php({ action: 'guard', invoice: deleted.id })).blocked, true);
   result = await run(deleted); checkAlert(result, 'deleted_payment_remote_active'); assert.equal(result.released, false); assert.equal(result.count, 1);
+  result = await run(deleted); checkAlert(result, 'deleted_payment_remote_active'); assert.equal(result.mails.length, 0);
+  await remote(deleted, { status: 'canceled', canceled_amount: 1000 });
+  result = await run(deleted); checkAlert(result, 'deleted_payment_remote_active', 2); assert.equal(result.released, false); assert.equal(result.mails.length, 1);
+  result = await run(deleted); checkAlert(result, 'deleted_payment_remote_active', 2); assert.equal(result.mails.length, 0);
+  console.log('PASS 009B R2 episódios deleted_payment_remote_active: paga e cancelada parcialmente geram dois alertas/e-mails no mesmo Payment; replay silencioso e bloqueio preservado');
   await remote(deleted, { status: 'canceled', canceled_amount: 12345 });
   result = await run(deleted); assert.equal(result.released, true); assert.equal(result.balance, 123.45);
   assert.equal((await php({ action: 'guard', invoice: deleted.id })).blocked, false);
@@ -216,6 +263,22 @@ export async function reconcileTests({ api, compose, stubControl, brazil, brl, p
     assert.equal((await run(renewed)).mails.length, 0);
   }
   console.log('PASS 009B R1 alerta 1: reativação e novo esgotamento real do AutoBill geram nova situação; automático grava started_at no POST e mantém ausência de CVV');
+
+  const exhaustedAgain = await create({ absent: true });
+  await run(exhaustedAgain);
+  for (let episode = 1; episode <= 2; episode++) {
+    await mutate(exhaustedAgain, { invoice_fields: { auto_bill_enabled: true, auto_bill_tries: 0 } });
+    await stubControl('/__order?status=failed');
+    result = await php({ action: 'auto-bill', invoice: exhaustedAgain.id });
+    assert.equal(Number(result.auto_bill), 1); assert.equal(result.tries, 1);
+    // Reproduce the alert's enabled/three-tries condition; native exhaustion otherwise disables auto-bill.
+    await mutate(exhaustedAgain, { invoice_fields: { auto_bill_tries: 3 } });
+    result = await run(exhaustedAgain); checkAlert(result, 'auto_bill_exhausted', episode);
+    assert.equal(result.mails.filter(m => m.subject.endsWith('auto_bill_exhausted')).length, 1);
+    assert.equal((await run(exhaustedAgain)).mails.length, 0);
+    await mutate(exhaustedAgain, { invoice_fields: { auto_bill_enabled: false } });
+  }
+  console.log('PASS 009B R2 alerta 2: reativação e nova tentativa real do AutoBill renovam o alerta de esgotamento; dois logs/e-mails e replay silencioso');
 
   const quiet = await create({ absent: true }, {}, 1);
   await mutate(quiet, { invoice_fields: { auto_bill_enabled: true, auto_bill_tries: 2 } });

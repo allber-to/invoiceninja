@@ -26,9 +26,11 @@ class Alerts
         $invoice ??= $hash?->fee_invoice;
         $scope = match ($operation) {
             'credentials_rejected' => now()->utc()->format('Y-m-d-H'),
-            'recurring_auto_bill_disabled' => $invoice?->id . ':' . PaymentHash::where('fee_invoice_id', $invoice?->id)
+            'recurring_auto_bill_disabled', 'auto_bill_exhausted' => $invoice?->id . ':' . PaymentHash::where('fee_invoice_id', $invoice?->id)
                 ->where('data->pagarme_token_billing_started', true)->latest('id')->value('hash'),
-            'auto_bill_exhausted', 'auto_bill_small_balance' => $invoice?->id,
+            'auto_bill_small_balance' => $invoice?->id,
+            'refund_stalled', 'refund_incomplete', 'refund_remote_detected', 'reconcile_inconclusive', 'deleted_payment_remote_active'
+                => $hash?->hash . ':' . ($hash?->data->pagarme_refund->key ?? $reference),
             default => $reference ?? $hash?->hash ?? $payment?->transaction_reference ?? 'company',
         };
         $key ??= hash('sha256', "{$company->id}:{$operation}:{$scope}");

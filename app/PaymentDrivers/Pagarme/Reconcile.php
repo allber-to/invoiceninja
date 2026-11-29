@@ -67,13 +67,16 @@ class Reconcile
             if ($intent && ! ($intent['confirmed'] ?? false) && ! $stalled) {
                 return;
             }
-            if ($stalled) {
+            if ($stalled && (! $payment || ($intent['target'] ?? 0) > (int) round($payment->refunded * 100))) {
                 $driver->alert('refund_stalled', $payment, $hash);
             }
             $charge = $chargeId ? $this->manualCharge($hash, $chargeId) : $this->locate($hash);
             if (! $charge) {
                 return;
             }
+            $reason = hash('sha256', json_encode([$charge['id'] ?? null, $charge['status'] ?? null,
+                $charge['amount'] ?? null, $charge['paid_amount'] ?? null, $charge['canceled_amount'] ?? null,
+                $charge['currency'] ?? null, $charge['payment_method'] ?? null, $charge['customer']['id'] ?? null]));
             $attempt = (array) ($hash->data->pagarme_attempt ?? []);
             if ($payment && ($stalled || self::detached($hash))) {
                 $customer = $attempt['customer_id'] ?? DB::table('pagarme_customers')->where([
@@ -89,14 +92,16 @@ class Reconcile
                     try {
                         $total = Refund::total($charge, $payment);
                     } catch (ApiException) {
-                        $driver->alert('reconcile_inconclusive', $payment, $hash);
+                        $driver->alert('reconcile_inconclusive', $payment, $hash, reference: $reason);
                         return;
                     }
-                    if ($total !== 0) {
-                        $driver->alert('refund_remote_detected', $payment, $hash);
-                        return;
+                    if (! Refund::clearCompletedIntent($hash, $payment, $total)) {
+                        if ($total !== 0) {
+                            $driver->alert('refund_remote_detected', $payment, $hash);
+                            return;
+                        }
+                        $hash->withData('pagarme_refund', null);
                     }
-                    $hash->withData('pagarme_refund', null);
                 }
                 if (self::detached($hash)) {
                     $safe = self::unpaid($charge) && ($charge['amount'] ?? null) === (int) round($payment->amount * 100);
@@ -109,7 +114,7 @@ class Reconcile
                     }
                     $hash->withData('pagarme_remote_released', $safe);
                     if (! $safe) {
-                        $driver->alert('deleted_payment_remote_active', $payment, $hash);
+                        $driver->alert('deleted_payment_remote_active', $payment, $hash, reference: $reason);
                     }
                     return;
                 }
@@ -122,7 +127,7 @@ class Reconcile
                 return;
             }
             if (! $payment && in_array($charge['status'] ?? null, ['failed', 'canceled'], true)) {
-                $driver->alert('reconcile_inconclusive', null, $hash);
+                $driver->alert('reconcile_inconclusive', null, $hash, reference: $reason);
                 return;
             }
             $previousFailure = $hash->data->pagarme_reversal_failed ?? false;
@@ -130,7 +135,7 @@ class Reconcile
             try {
                 (new Webhook($driver))->apply($hash, $charge, $invoices, reconciling: true);
             } catch (ApiException) {
-                $driver->alert('reconcile_inconclusive', $payment, $hash);
+                $driver->alert('reconcile_inconclusive', $payment, $hash, reference: $reason);
             } catch (\Throwable $exception) {
                 if ($previousFailure && ($hash->refresh()->data->pagarme_reversal_failed ?? false)) {
                     $driver->alert('pending_reversal_failed', $payment, $hash);

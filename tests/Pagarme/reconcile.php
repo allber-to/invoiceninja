@@ -88,7 +88,9 @@ if ($action === 'mutate') {
         $hash->withData('pagarme_attempt', array_replace((array) $hash->data->pagarme_attempt, ['started_at' => now()->subMinutes($input['attempt_age'])->toIso8601String()]));
     }
     if (isset($input['intent'])) {
-        $hash->withData('pagarme_refund', $input['intent'] + ['created_at' => now()->subMinutes(31)->toIso8601String()]);
+        $intent = $input['intent'];
+        $key = hash('sha256', "pagarme:refund:{$gateway->id}:{$hash->payment->transaction_reference}:{$intent['before']}:{$intent['target']}");
+        $hash->withData('pagarme_refund', $intent + ['key' => $key, 'created_at' => now()->subMinutes(31)->toIso8601String()]);
     }
     if (isset($input['local_refund'])) {
         $restore = ApplicationDateResolver::install();

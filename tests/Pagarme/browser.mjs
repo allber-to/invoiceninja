@@ -68,8 +68,9 @@ let scriptFailure = false;
 const errors = [];
 let context;
 let page;
-const hasSensitive = text => text.includes(pan) || text.includes(secret) || new RegExp(`(?<![0-9])${cvv}(?![0-9])`).test(text.replace(/(?<![a-f0-9])[a-f0-9]{64}(?![a-f0-9])/gi, '[HASH]'));
+const hasSensitive = text => text.includes(pan) || text.includes(secret) || new RegExp(`(?<![0-9])${cvv}(?![0-9])`).test(text.replace(/(?<![a-f0-9])(?:[a-f0-9]{32}|[a-f0-9]{64})(?![a-f0-9])/gi, '[HASH]'));
 assert(!hasSensitive(createHash('sha256').update(JSON.stringify(['ch_Stub21', 'paid', 0])).digest('hex')));
+assert(!hasSensitive(`2026_11_29_${'a'.repeat(14)}${cvv}${'b'.repeat(14)}.html`));
 for (const value of [JSON.stringify({ password: cvv }), `password=${cvv}`, `cvv=${cvv}`, `prefix${cvv}suffix`, pan, secret]) assert(hasSensitive(value));
 async function openPortal(client) {
   if (context) {

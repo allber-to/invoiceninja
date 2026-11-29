@@ -27,8 +27,8 @@ function verify(bool $condition, string $message): void
 
 function containsCvv(string $value, string $cvv): bool
 {
-    // SHA-256 event references can contain the numeric test marker by chance.
-    $text = preg_replace('/(?<![a-f0-9])[a-f0-9]{64}(?![a-f0-9])/i', '[HASH]', $value);
+    // MD5 backup filenames and SHA-256 event references can contain the numeric test marker by chance.
+    $text = preg_replace('/(?<![a-f0-9])(?:[a-f0-9]{32}|[a-f0-9]{64})(?![a-f0-9])/i', '[HASH]', $value);
     return (bool) preg_match('/(?<![0-9])' . preg_quote($cvv, '/') . '(?![0-9])/', $text);
 }
 
@@ -212,10 +212,11 @@ if ($mode === 'checks') {
 if ($mode === 'audit') {
     $cvvMarker = (string) (9900 + 97);
     verify(! containsCvv(hash('sha256', json_encode(['ch_Stub21', 'paid', 0])), $cvvMarker), 'SHA-256 mistaken for CVV');
+    verify(! containsCvv('2026_11_29_' . str_repeat('a', 14) . $cvvMarker . str_repeat('b', 14) . '.html', $cvvMarker), 'MD5 backup filename mistaken for CVV');
     foreach (['{"password":"' . $cvvMarker . '"}', 'password=' . $cvvMarker, 'cvv=' . $cvvMarker, 'prefix' . $cvvMarker . 'suffix'] as $leak) {
         verify(containsCvv($leak, $cvvMarker), 'Audit failed to detect raw CVV');
     }
-    echo "PASS 009B R1 auditoria: SHA-256 coincidente não é CVV; JSON, formulário e texto com CVV continuam detectados\n";
+    echo "PASS 009B R1 auditoria: MD5/SHA-256 coincidente não é CVV; JSON, formulário e texto com CVV continuam detectados\n";
     $customers = DB::table('pagarme_customers')->orderBy('client_id')->get()->toJson();
     $migration = require __DIR__ . '/../../database/migrations/2026_11_28_000006_add_pagarme_gateway.php';
     $migration->up();

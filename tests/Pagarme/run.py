@@ -10,7 +10,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = Path(os.environ.get('ALLBERTO_DOCS', '/Users/luizgustavoavila/orca/workspaces/allberto/stingaree'))
-IMAGE = 'invoiceninja/invoiceninja-debian@sha256:05efd0913eb0d72d0246ec96d6cb6adf5ac3d3e59b9b91514b9f64b892f21c92'
+IMAGE = os.environ.get('PAGARME_TEST_IMAGE', 'invoiceninja/invoiceninja-debian@sha256:05efd0913eb0d72d0246ec96d6cb6adf5ac3d3e59b9b91514b9f64b892f21c92')
 PROJECT = 'allberto-pagarme-006'
 DOCKER = ['docker', '--context', 'desktop-linux']
 
@@ -34,7 +34,8 @@ with tempfile.TemporaryDirectory(prefix='allberto-006-') as temporary:
                'app/PaymentDrivers/Pagarme', 'resources/views/portal/ninja2020/gateways/pagarme',
                'config/pagarme.php', 'database/migrations/2026_11_28_000006_add_pagarme_gateway.php',
                'tests/Pagarme']
-    volumes = [f'{ROOT / path}:/var/www/html/{path}:ro' for path in overlay]
+    volumes = [f'{ROOT / path}:/var/www/html/{path}:ro' for path in
+               (['tests/Pagarme'] if os.environ.get('PAGARME_TEST_IMAGE') else overlay)]
     nginx = temp / 'laravel.conf'
     nginx.write_text('map $http_x_pagarme_test $pagarme_script {\n'
                      '    default $realpath_root$fastcgi_script_name;\n'
@@ -44,6 +45,8 @@ with tempfile.TemporaryDirectory(prefix='allberto-006-') as temporary:
     override = temp / 'overlay.yml'
     override.write_text(f'''services:
   app:
+    image: {IMAGE}
+    build: !reset null
     env_file: !override
       - {envfile}
     volumes: {json.dumps(volumes)}
@@ -63,8 +66,9 @@ with tempfile.TemporaryDirectory(prefix='allberto-006-') as temporary:
     react = None
     try:
         run(compose + ['up', '-d', '--wait', '--wait-timeout', '240'])
-        run(compose + ['exec', '-T', 'app', 'php', 'artisan', 'migrate', '--force'])
-        run(compose + ['exec', '-T', 'app', 'php', 'artisan', 'pagarme:ensure-gateway'])
+        if not os.environ.get('PAGARME_TEST_IMAGE'):
+            run(compose + ['exec', '-T', 'app', 'php', 'artisan', 'migrate', '--force'])
+            run(compose + ['exec', '-T', 'app', 'php', 'artisan', 'pagarme:ensure-gateway'])
         run(compose + ['exec', '-T', 'app', 'php', 'artisan', 'config:cache'])
         php_files = []
         for path in overlay:

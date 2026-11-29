@@ -4,6 +4,16 @@
 
 # Story 006 — implementação e evidência
 
+**Story 010:** `PAGARME_TEST_IMAGE=allberto-backend:010-arm64 python3 tests/Pagarme/run.py`
+usa o driver da imagem pronta e monta somente `tests/Pagarme`; migração e registro do
+gateway ficam a cargo do entrypoint. `python3 tests/Pagarme/image_check.py arm64`
+(ou `amd64`) verifica volumes, reinício, reversão e Carbon/FPM; `--runtime-only`
+repete apenas a subida nova, sondas e verificações da 009A. O pacote é produzido por
+`python3 scripts/package-pagarme.py /destino/overlay.tar.gz`, com autoverificação em
+`python3 tests/Pagarme/package_check.py`. `python3 tests/Pagarme/fpm_check.py` aquece
+as duas variantes do FPM por HTTP em uma sonda sem banco/bootstrap Laravel.
+Resultados e ressalvas: `evidence-010.txt`.
+
 Backend da story 006 na branch `luizstay/feat-pagarme`, com rodada de correções sobre `9d605e4` após as revisões de Fable e Astra. O critério 7 aceita o contrato administrativo nativo, conforme esclarecimento da story. O frontend está aplicado no working tree de `stingaree`, sem commit; `frontend.patch` acompanha o diff atualizado. Nova revisão dos CTOs e homologação real (011) permanecem pendentes.
 
 ## Executar

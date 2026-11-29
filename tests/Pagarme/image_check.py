@@ -15,10 +15,11 @@ import uuid
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = Path(os.environ.get('ALLBERTO_DOCS', '/Users/luizgustavoavila/orca/workspaces/allberto/stingaree'))
 OFFICIAL = 'invoiceninja/invoiceninja-debian@sha256:05efd0913eb0d72d0246ec96d6cb6adf5ac3d3e59b9b91514b9f64b892f21c92'
-DOCKER = ['docker', '--context', 'desktop-linux']
+DOCKER = ['docker']
 arch = sys.argv[1]
 assert arch in ('arm64', 'amd64')
 runtime_only = '--runtime-only' in sys.argv[2:]
+jit_off = '--jit-off' in sys.argv[2:]
 image = f'allberto-backend:010-{arch}'
 project = f'allberto-image-010-{arch}'
 port = 8017 if arch == 'arm64' else 8018
@@ -51,7 +52,10 @@ with tempfile.TemporaryDirectory(prefix='allberto-010-') as directory:
                         '-f', str(DOCS / 'local-backend/compose.yml'), '-f', str(override)]
     token = None
 
-    def select(selected):
+    jit_config = temp / 'jit.ini'
+    jit_config.write_text('opcache.jit="off"\n')
+
+    def select(selected, paused=False):
         override.write_text(f'''services:
   app:
     image: {selected}
@@ -61,6 +65,12 @@ with tempfile.TemporaryDirectory(prefix='allberto-010-') as directory:
   nginx:
     ports: !override ["127.0.0.1:{port}:80"]
 ''')
+        content = override.read_text()
+        if paused:
+            content = content.replace('    platform:', '    command: ["php-fpm", "-F"]\n    platform:')
+        if jit_off:
+            content = content.replace('    platform:', f'    volumes:\n      - {jit_config}:/usr/local/etc/php/conf.d/zz-010-jit.ini:ro\n    platform:')
+        override.write_text(content)
 
     def up():
         run(compose + ['up', '-d', '--wait', '--wait-timeout', '600'])
@@ -132,12 +142,28 @@ with tempfile.TemporaryDirectory(prefix='allberto-010-') as directory:
             visible()
             assert snapshot() == before
             print(f'PASS {arch} C3: reinício preserva gateway, fatura, pagamento e valores', flush=True)
-            select(OFFICIAL)
+            select(OFFICIAL, paused=True)
             up()
+            processes = run(compose + ['top', 'app'])
+            assert 'supervisord' not in processes and 'artisan' not in processes
+            print(f'PASS {arch} reversão pausada: somente FPM, sem scheduler/workers', flush=True)
             assert snapshot() == before
             assert php("echo (int) class_exists(App\\PaymentDrivers\\PagarmePaymentDriver::class);") == '0'
             assert php("$g = new App\\Models\\Gateway(); $g->id = 9001; echo (int) empty($g->getMethods());") == '1'
             print(f'PASS {arch} C4: oficial saudável, fatura/pagamento vinculado à Pagar.me acessíveis por API e preservados; driver 9001 ausente/sem métodos', flush=True)
+            select(image, paused=True)
+            up()
+            php("App\\Models\\Invoice::query()->update(['auto_bill_tries' => 2, 'auto_bill_enabled' => true]);")
+            ids = json.loads(php("echo json_encode(App\\Models\\Invoice::firstOrFail()->only(['id', 'company_id']));"))
+            runbook = (DOCS / 'docs/architecture-easypanel.md').read_text()
+            reset = runbook.split("docker compose exec -T app php <<'PHP'\n", 1)[1].split('\nPHP', 1)[0]
+            rejected = subprocess.run(compose + ['exec', '-T', 'app', 'php'], input=reset, capture_output=True, text=True)
+            assert rejected.returncode != 0
+            reset = reset.replace('$companyId = 0;', f"$companyId = {ids['company_id']};").replace('$invoiceIds = [];', f"$invoiceIds = [{ids['id']}];")
+            assert 'Faturas restauradas: 1' in run(compose + ['exec', '-T', 'app', 'php'], input=reset)
+            assert php("echo App\\Models\\Invoice::firstOrFail()->auto_bill_tries;") == '0'
+            assert snapshot() == before
+            print(f'PASS {arch} runbook: restauração pausada; reset recusa seleção vazia e zera só a fatura revisada, preservando saldo/pagamento', flush=True)
             run(compose + ['down', '--volumes', '--remove-orphans'])
         select(image)
         token = None
@@ -166,6 +192,8 @@ with tempfile.TemporaryDirectory(prefix='allberto-010-') as directory:
         for _ in range(20):
             with urllib.request.urlopen(base + '/010-runtime.php', timeout=60) as response:
                 probe = json.load(response)
+            if jit_off:
+                assert probe['opcache.jit'] == 'off' and not probe['jit']['on']
             assert probe['sapi'] == 'fpm-fcgi' and probe['resolved'] == '2026-11-28'
             assert probe['arch'] == ('aarch64' if arch == 'arm64' else 'x86_64')
             probes.append(probe)

@@ -37,7 +37,7 @@ def main():
     paths = sorted(path for path in changed if path in FILES or path.startswith(PREFIXES))
     if not FILES.issubset(paths):
         raise SystemExit('Overlay incompleto: faltam arquivos obrigatórios.')
-    unexpected = [path for path in changed if path.startswith(('app/', 'config/', 'database/', 'resources/')) and path not in paths]
+    unexpected = [path for path in changed if path and path not in paths and not path.startswith(('tests/', 'scripts/'))]
     if unexpected:
         raise SystemExit('Mudança de aplicação fora do overlay permitido: ' + ', '.join(unexpected))
     archive = io.BytesIO()

@@ -111,3 +111,12 @@ Resultado da rodada de correção: suíte backend completa com **exit 0**; TypeS
 - `tests/Pagarme/README.md`.
 
 Fora deste Git, o frontend e seu teste permanecem no working tree de `stingaree`, junto das atualizações em **Arquivos** e **Registro de mudanças** de `docs/stories/006-pagarme-gateway-cartao.md`. As alterações anteriores do usuário nesse workspace foram preservadas.
+
+
+## Imagem 010 — correção R1
+
+`python3 tests/Pagarme/build_check.py` constrói as duas arquiteturas com pacote local, verifica defaults sem rede e rejeita pacote/core adulterados. `python3 tests/Pagarme/verify_check.py arm64` (e `amd64`) executa os negativos em containers descartáveis. `package_check.py` inclui rejeição de caminhos fora da lista. Definir `ALLBERTO_DOCS` se o checkout de docs/deploy estiver em outro local.
+
+`python3 tests/Pagarme/credential_classify.py /diretório/relatórios-gitleaks-redigidos tests/Pagarme/credentials-010-r1.md` revalida os arquivos herdados nas imagens locais e na oficial; os relatórios de entrada devem ser `arm64.json`/`amd64.json` da varredura documentada, com `Secret=REDACTED`. A saída nunca inclui valores. Pendências exigem decisão, não validação contra APIs reais.
+
+`python3 tests/Pagarme/image_check.py amd64 --jit-off` compara o ciclo existente usando somente uma montagem temporária de `opcache.jit=off`; sem a opção preserva o JIT da imagem. O ciclo também verifica a reversão só com FPM e o comando de restauração de tentativas do runbook. Usa o contexto Docker atual (ou `DOCKER_HOST`/`DOCKER_CONFIG` explícitos). Não homologa amd64 nativo nem altera a produção.

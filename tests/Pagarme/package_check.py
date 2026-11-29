@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Autoverificação do pacote, sem Docker, credenciais ou dependências externas."""
 import hashlib
+import os
 from pathlib import Path
 import subprocess
 import tarfile
@@ -23,3 +24,18 @@ with tempfile.TemporaryDirectory() as directory:
             expected = subprocess.check_output(['git', '-C', str(ROOT), 'show', 'HEAD:' + item.name])
             assert archive.extractfile(item).read() == expected
 print('PASS pacote: determinístico, SHA-256, 28 arquivos versionados, conteúdo e permissões; sem testes/configuração Nginx/ambiente')
+
+# Commits soltos com índice temporário: não muda HEAD nem o working tree do usuário.
+with tempfile.TemporaryDirectory() as directory:
+    env = dict(os.environ, GIT_INDEX_FILE=str(Path(directory) / 'index'))
+    def git(*args, **kwargs):
+        return subprocess.check_output(['git', '-C', str(ROOT), *args], env=env, **kwargs).decode().strip()
+    for path in ('routes/010-negative.php', 'bootstrap/010-negative.php', 'composer.json'):
+        git('read-tree', 'HEAD')
+        blob = git('hash-object', '-w', '--stdin', input=b'negative package fixture\n')
+        git('update-index', '--add', '--cacheinfo', '100644,' + blob + ',' + path)
+        revision = git('commit-tree', git('write-tree'), '-p', 'HEAD', input=b'Temporary negative package fixture\n')
+        output = Path(directory) / 'rejected.tar.gz'
+        result = subprocess.run(['python3', str(ROOT / 'scripts/package-pagarme.py'), str(output), '--ref', revision], capture_output=True, text=True)
+        assert result.returncode != 0 and path in result.stderr and not output.exists()
+        print(f'PASS pacote negativo: {path} fora da lista; exit={result.returncode}; nenhum pacote gravado')

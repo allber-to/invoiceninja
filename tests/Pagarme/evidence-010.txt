@@ -1,4 +1,5 @@
 STORY 010 — EVIDÊNCIA LOCAL — 29/11/2026
+Atualização: correção R1 ao final deste arquivo; mantém abaixo o histórico da entrega f759c94.
 Backend: luizstay/feat-pagarme. Código empacotado: 083bcde68 (inalterado nesta story).
 Base do diff: 15ea35e. Host arm64; Docker Desktop 29.4.3, contexto desktop-linux.
 Base Docker: invoiceninja/invoiceninja-debian@sha256:05efd0913eb0d72d0246ec96d6cb6adf5ac3d3e59b9b91514b9f64b892f21c92
@@ -368,3 +369,164 @@ Redis em todos os gateways, PHP-FPM sem Octane/estorno em worker, mailer padrão
 Pendente: revisão CTOs/ressalva C5 e runtime amd64, arquitetura real da VPS, autorização de
 release com SHA, push de commits/imagem, deploy, chaves e webhook Pagar.me, matriz sandbox 011.
 Não foram testados produção, API real, entrega real de e-mail nem a suíte completa no amd64.
+
+
+CORREÇÃO R1 — 29/11/2026 — PARECERES OPUS E ASTRA LIDOS INTEGRALMENTE
+Escopo: empacotador, verificações/testes, deploy/docs. Nenhuma alteração no driver/core.
+Nenhum release, push, EasyPanel, WHMCS, cPanel, API real ou leitura de logs de produção.
+Docs/deploy permanecem sem commit; na story, edição somente em Arquivos e Registro de mudanças.
+
+1. VERIFY SEM COMENTÁRIOS / CONTRATOS REAIS
+verify.php usa token_get_all, exclui T_COMMENT/T_DOC_COMMENT/T_WHITESPACE e confere
+prefixo executável completo de autoBill: try -> trava -> closure -> refresh -> cálculo.
+Comentários com o código antigo não satisfazem a verificação; refresh fora da closure
+antes da trava é recusado. Também exige class_exists(PagarmePaymentDriver) e o comando
+pagarme:ensure-gateway no catálogo real do Artisan, sem banco.
+Comandos: python3 tests/Pagarme/verify_check.py arm64 (e amd64).
+Cada mutação ocorre em container descartável isolado, sem alterar o repositório:
+PASS arm64 verify: imagem íntegra; exit=0
+PASS arm64 verify: Gateway sem 9001; exit=1
+PASS arm64 verify: agendamento removido; exit=1
+PASS arm64 verify: agendamento comentado; exit=1
+PASS arm64 verify: refresh antes da trava; exit=1
+PASS arm64 verify: trava removida, original em comentário; exit=1
+PASS arm64 verify: assinatura do resolvedor alterada; exit=1
+PASS arm64 verify: arquivo do driver ausente; exit=1
+PASS arm64 verify: ensure-gateway não registrado; exit=1
+PASS amd64 verify: imagem íntegra; exit=0
+PASS amd64 verify: Gateway sem 9001; exit=1
+PASS amd64 verify: agendamento removido; exit=1
+PASS amd64 verify: agendamento comentado; exit=1
+PASS amd64 verify: refresh antes da trava; exit=1
+PASS amd64 verify: trava removida, original em comentário; exit=1
+PASS amd64 verify: assinatura do resolvedor alterada; exit=1
+PASS amd64 verify: arquivo do driver ausente; exit=1
+PASS amd64 verify: ensure-gateway não registrado; exit=1
+
+2. DEFAULTS DE URL/SHA / INTEGRIDADE DO PACOTE
+URL planejada (AINDA NÃO PUBLICADA):
+https://github.com/allber-to/invoiceninja/releases/download/pagarme-overlay-083bcde68-1/overlay.tar.gz
+SHA-256 INALTERADO: 5af6e14d2f80713d673969d03fa19e3d59ac75930c4094987736920768fe97f6
+Composes sem interpolação/args vazios; herdam os padrões do Dockerfile.
+Build de produção depende da release autorizada e conferida pelo proprietário.
+Teste sem args/variáveis valida URL e SHA padrão em estágio isolado, sem rede;
+não tenta baixar uma release inexistente. Build completo local usa OVERLAY_URL=
+e conserva o SHA padrão; pacote com bytes acrescentados falha antes de extrair.
+Comando: python3 tests/Pagarme/build_check.py (também cobre a correção 6).
+PASS build arm64: URL/SHA padrão sem build-args; exit=0
+PASS build arm64: imagem corrigida, pacote local e SHA padrão; exit=0
+PASS build amd64: imagem corrigida, pacote local e SHA padrão; exit=0
+PASS build arm64: pacote alterado rejeitado pelo SHA padrão; exit=1
+PASS build arm64: original alterado: app/Models/Gateway.php; exit=1
+PASS build arm64: original alterado: app/Services/Invoice/InvoiceService.php; exit=1
+PASS build arm64: original alterado: app/Console/Kernel.php; exit=1
+
+Imagens locais corrigidas:
+arm64 sha256:e157cfd2c2afe89124f05c4f3db24a9cacd6d9fe70c6d53c8aaacd7b0e900a8d
+amd64 sha256:155e643293c4894fea2bb96816ebe11f8c4c3a0dc6a52b6ae5c51bb2ba750bd4
+
+3. REVERSÃO / TENTATIVAS
+Runbook §17.4 documenta driver()=false na oficial, consumo em AutoBillInvoice.php:114,
+falha em :121 e exclusão do cron pelo filtro de AutoBillCron.php:59 ao atingir o limite.
+Comando temporário php-fpm -F mantém filas/scheduler parados em reinícios; ações
+manuais de cobrança/recorrência também ficam suspensas durante a janela.
+Consulta concreta mostra só IDs/flags/contadores. Restauração ainda pausada permite
+zerar tentativas exclusivamente por empresa/IDs revisados, originalmente habilitados,
+com recusa explícita de seleção vazia/divergente. Conferir pendências antes de retomar.
+
+4. CLASSIFICAÇÃO SANITIZADA DE TODOS OS ACHADOS HERDADOS
+Comando: python3 tests/Pagarme/credential_classify.py /tmp/allberto-010-scan tests/Pagarme/credentials-010-r1.md
+PASS classificação arm64: 650 achados; 250 arquivos idênticos à oficial; valores omitidos
+PASS classificação amd64: 648 achados; 249 arquivos idênticos à oficial; valores omitidos
+PASS total classificado: 1298 ocorrências; relatório só com metadados
+
+Relatório credentials-010-r1.md agrupa regra + caminho + tipo + decisão, com linhas e
+contagem por arquitetura; valores, Match, Secret e fingerprints nunca são emitidos.
+429 ocorrências por arquitetura: código, identificadores públicos, certificados,
+marcadores de formato e placeholders explícitos. Pendentes: 221 arm64 / 219 amd64.
+Todos os grupos pendentes estão listados; incluem chaves Chromium (só arm64), token
+Codecov, APP_KEY do exemplo Dusk, exemplos OAuth/SDKs, fixtures upstream/vendor,
+exemplos de documentação e três contextos não conclusivos. Ser fixture não comprova
+revogação. CTOs/proprietário devem decidir aceitação fundamentada ou saneamento.
+Nenhuma validação externa. Continua o limite de compactados aninhados não abertos.
+Quatro achados GPG_KEYS em metadata/histórico são identificadores públicos herdados.
+Proposta registrada APENAS em Registro de mudanças da story, sem editar o critério 5:
+“nenhuma credencial acrescentada pelo overlay; achados herdados da imagem oficial classificados”.
+
+5. EMPACOTADOR REJEITA CAMINHOS FORA DA LISTA
+python3 tests/Pagarme/package_check.py: exit 0, duas gerações idênticas e os mesmos
+28 arquivos/conteúdo/metadados. Commits temporários sem mudar HEAD/working tree:
+- routes/010-negative.php: exit 1; nenhum pacote gravado.
+- bootstrap/010-negative.php: exit 1; nenhum pacote gravado.
+- composer.json: exit 1; nenhum pacote gravado.
+Exceções somente tests/ e scripts/, além da lista explícita do overlay.
+
+6. HASH DOS ORIGINAIS ANTES DE SOBREPOR
+Hashes calculados com git show 15ea35e:<caminho>, fixados em RUN antes de COPY:
+app/Models/Gateway.php c4489b59bdaee7d2d962b3a9ac6358adb58af660e42ec85145669cbfc2f09c03
+app/Services/Invoice/InvoiceService.php 28854e4c535dafe2407336bb89b82d8860352868f8c58d171f347a3880e962a6
+app/Console/Kernel.php 65194053d68498358627f13ecda41308eb0bba32e7fe354034c68e11c5e7b70b
+Os dois builds passam na base fixa. Acrescentar uma quebra de linha a CADA original
+no estágio official causa exit 1 / <caminho>: FAILED antes da sobreposição (log acima).
+
+7. FALHA DO ENSURE-GATEWAY
+Runbook §17.2 explica set -eu do wrapper: falha impede exec do supervisor, derruba
+FPM/filas/scheduler e restart: unless-stopped repete a inicialização em laço.
+Orienta parar o serviço e seguir §17.4 com pausa de auto-bill e mesmos volumes.
+
+PRÉ-CONDIÇÕES CONSOLIDADAS (STORY / RUNBOOK §17.6; NÃO EXECUTADAS)
+Dois pareceres vinculados. Confirmar arquitetura da VPS. Se amd64, HTTP 500 bloqueia
+até diagnóstico e suíte 006–009 completa/ciclos 2–4 repetidos em amd64 NATIVO, comparação
+com a oficial, HTTP aquecido, JIT/Carbon/grupo contábil e logs do backend atual.
+Release autorizada + SHA público conferido + digest registrado; backup banco/app_storage;
+APP_KEY guardada; confirmar !reset no EasyPanel ou trocar build por image; chaves/webhook,
+matriz 011 e e-mail real pelo mailer padrão. Decisão dos CTOs sobre pendências herdadas.
+A suíte tests/Pagarme/run.py não foi invocada nesta rodada: driver/core inalterados;
+a regressão inteira arm64 da entrega anterior permanece como histórico, não nova execução.
+
+VERIFICAÇÕES ADICIONAIS R1
+Compose EasyPanel e local-backend: config --no-env-resolution --format json, exit 0;
+services.app.build.args ausente nas duas configurações resolvidas.
+ENV das duas imagens corrigidas comparado à base oficial da arquitetura: idêntico,
+valores não emitidos. Driver/core/config/database/resources: diff vazio contra f759c94.
+Gitleaks dos arquivos alterados/novos e pacote (max-archive-depth=1): exit 0, zero achados.
+
+DIAGNÓSTICO AMD64 EMULADO / JIT — R1
+Imagem corrigida, host arm64, projetos/volumes descartáveis e rede interna.
+Configuração padrão da imagem (tracing): image_check.py amd64 terminou exit 1 por
+HTTP 500 na sonda /010-runtime.php, depois de PASS em C2 existente, C3, C4, C2 novo,
+C3 novo e grupo 009A R1 data contábil. Diagnóstico sanitizado do log Laravel: [].
+A mesma execução comparou dados com a oficial na preparação e na reversão. Não foi
+identificada a causa do 500 e não foram lidos logs do backend de produção.
+
+Comparação final: image_check.py amd64 --jit-off terminou exit 0. Só em runtime de teste,
+montagem temporária de opcache.jit="off" (aspas preservam a string no parser INI).
+O FPM confirmou jit.on=false; 20 respostas HTTP / 20000 chamadas, zero falhas.
+Inclui teste real do runbook: seleção vazia exit 1, reset da única fatura revisada,
+saldo/pagamento preservados e restauração ainda sem scheduler/workers.
+PASS amd64: volume existente criado pela imagem oficial, fatura 100/pagamento 25/saldo 75
+PASS amd64 C2 existente: healthy, migração e lista HTTP sem limpeza manual de cache
+PASS amd64 C3: reinício preserva gateway, fatura, pagamento e valores
+PASS amd64 reversão pausada: somente FPM, sem scheduler/workers
+PASS amd64 C4: oficial saudável, fatura/pagamento vinculado à Pagar.me acessíveis por API e preservados; driver 9001 ausente/sem métodos
+PASS amd64 runbook: restauração pausada; reset recusa seleção vazia e zera só a fatura revisada, preservando saldo/pagamento
+PASS amd64 C2 novo: banco vazio migrado/semeado, conta e gateway HTTP disponíveis automaticamente
+PASS amd64 C3 novo: segundo boot preserva dados e visibilidade
+PASS config:cache preserva pagarme.api_base_url; fluxo usa somente o stub
+PASS migração aplicada, reexecutada duas vezes, cache invalidado e credenciais preservadas
+PASS trava Redis por fatura: exclusão, liberação após erro e isolamento de empresa
+PASS 008 rodada 3 trava: reentrância pelo dono, isolamento entre Fibers, lease perdido bloqueado e liberação só pelo dono externo
+PASS 009A trava: todas as faturas protegidas, IDs repetidos aceitos sem deadlock, liberação conjunta e lista vazia rejeitada
+PASS 009A R1 ciclo da trava: todas as faturas continuam presas após o driver, término libera todas; falha de aquisição libera só as próprias travas
+PASS 009A R1 data contábil: data original evita fábrica timestamp; meia-noite legada, virada de dia, UTC, horário de verão e ausência preservados
+PASS amd64: ressalva 009A R1 data contábil executada na imagem
+DIAGNÓSTICO amd64 Carbon HTTP: 20 requisições/20000 chamadas; processos=2; falhas=0
+{"php": "8.5.12", "carbon": "3.14.2", "arch": "x86_64", "sapi": "fpm-fcgi", "pid": 2715, "opcache.jit": "off", "jit": {"enabled": true, "on": false, "kind": 0, "opt_level": 0, "opt_flags": 0, "buffer_size": 67108848, "buffer_free": 67106491}, "factories": {"createFromTimestampUTC": {"calls": 500, "failures": 0, "error": null}, "createFromTimestamp": {"calls": 500, "failures": 0, "error": null}}, "resolved": "2026-11-28"}
+PASS amd64: limpeza exclusiva do projeto 010
+
+Interpretação: resultado sugere envolvimento de JIT/emulação, sem estabelecer causa
+nem comprovar segurança em produção. Nenhuma mudança de JIT/core/vendor na imagem.
+Suíte 006–009 completa, repetições nativas em amd64, comparação com a oficial e logs
+do backend atual continuam pré-condições. A comparação local não autoriza deploy.
+
+Verificação final: Gitleaks dos arquivos novos/alterados, pacote, logs finais e evidência: exit 0, zero achados. git diff --check: limpo.

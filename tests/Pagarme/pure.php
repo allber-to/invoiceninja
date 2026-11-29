@@ -107,6 +107,14 @@ check(json_decode((string) $history[1]['request']->getBody(), true) === ['token'
 check($history[2]['request']->getMethod() === 'DELETE' && $history[2]['request']->getUri()->getPath() === '/core/v5/customers/cus_Test1/cards/card_Test1', 'Delete path');
 echo "PASS HTTP simulado: Basic Auth, TLS, timeouts, idempotência, POST/DELETE e erros sem corpo\n";
 
+foreach ([401, 403] as $status) {
+    $authApi = new ApiClient($secret, 'https://stub.invalid/core/v5',
+        new Client(['handler' => HandlerStack::create(new MockHandler([new Response($status)]))]),
+        onUnauthorized: fn () => throw new RuntimeException('alert storage unavailable'));
+    check(rejects(fn () => $authApi->getCharge('ch_Test009'), ApiException::class)->getCode() === $status, 'Preserve authentication error');
+}
+echo "PASS 009B R1 alerta 8: falha no callback preserva ApiException 401/403 original\n";
+
 $history009 = [];
 $mock009 = new MockHandler([
     new Response(200, [], '{"id":"ch_Test009"}'),

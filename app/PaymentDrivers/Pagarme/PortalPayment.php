@@ -156,7 +156,7 @@ class PortalPayment
         $order = Payload::order($hash, $customerId, $card, (string) $this->driver->company_gateway->getConfigField('statementDescriptor'));
         $api = $this->driver->api();
         $attempt = ['state' => 'uncertain', 'invoice_ids' => $invoices->pluck('id')->all(),
-            'customer_id' => $customerId, 'reference' => $hash->hash];
+            'customer_id' => $customerId, 'reference' => $hash->hash, 'started_at' => now()->toIso8601String()];
         $hash->withData('pagarme_attempt', $attempt);
         try {
             $this->orderStarted = true;

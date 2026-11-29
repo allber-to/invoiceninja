@@ -23,16 +23,19 @@ class Reconcile
 
     public static function guardDeleted(Invoice $invoice): void
     {
+        // Native deletion can remove every paymentable; the hash retains the affected invoices.
         foreach (PaymentHash::whereHas('fee_invoice', fn ($q) => $q->where('company_id', $invoice->company_id))
             ->where(fn ($q) => $q->where('fee_invoice_id', $invoice->id)->orWhereJsonContains('data->pagarme_attempt->invoice_ids', $invoice->id))
-            ->whereNotNull('data->pagarme_gateway_id')->whereNotNull('payment_id')->get() as $hash) {
-            if (self::detached($hash) && ! ($hash->data->pagarme_remote_released ?? false)) {
+            ->whereNotNull('data->pagarme_gateway_id')->whereNotNull('payment_id')
+            ->where(fn ($q) => $q->whereNull('data->pagarme_remote_released')->orWhere('data->pagarme_remote_released', false))
+            ->with('payment')->get() as $hash) {
+            if (self::detached($hash)) {
                 throw new PaymentFailed(TokenPayment::IN_PROGRESS, 409);
             }
         }
     }
 
-    public function run(PaymentHash $hash): void
+    public function run(PaymentHash $hash, ?string $chargeId = null): void
     {
         $driver = $this->driver;
         $driver->client = $hash->fee_invoice->client;
@@ -43,10 +46,10 @@ class Reconcile
             $driver->alert('webhook_invalid_invoices', $hash->payment, $hash);
             return;
         }
-        InvoiceLock::runMany($driver->company_gateway->company_id, $invoices->modelKeys(), function () use ($hash, $invoices, $driver) {
+        InvoiceLock::runMany($driver->company_gateway->company_id, $invoices->modelKeys(), function () use ($hash, $invoices, $driver, $chargeId) {
             $hash->refresh();
             $attempt = (array) ($hash->data->pagarme_attempt ?? []);
-            if (($attempt['state'] ?? '') === 'in_progress' && ! $hash->created_at->lt(now()->subMinutes(30))) {
+            if (! $chargeId && ($attempt['state'] ?? '') === 'in_progress' && ! $this->olderThan30Minutes($hash)) {
                 return;
             }
             $payment = $hash->payment;
@@ -54,6 +57,10 @@ class Reconcile
             if ($payment && ($intent['confirmed'] ?? false) && ($intent['target'] ?? 0) > round($payment->refunded * 100)) {
                 $driver->alert('refund_incomplete', $payment, $hash);
                 return;
+            }
+            if ($payment && ($intent['confirmed'] ?? false)) {
+                $hash->withData('pagarme_refund', null);
+                $intent = [];
             }
             $stalled = $intent && ! ($intent['confirmed'] ?? false)
                 && Carbon::parse($intent['created_at'] ?? $hash->updated_at)->lt(now()->subMinutes(30));
@@ -63,10 +70,11 @@ class Reconcile
             if ($stalled) {
                 $driver->alert('refund_stalled', $payment, $hash);
             }
-            $charge = $this->locate($hash);
+            $charge = $chargeId ? $this->manualCharge($hash, $chargeId) : $this->locate($hash);
             if (! $charge) {
                 return;
             }
+            $attempt = (array) ($hash->data->pagarme_attempt ?? []);
             if ($payment && ($stalled || self::detached($hash))) {
                 $customer = $attempt['customer_id'] ?? DB::table('pagarme_customers')->where([
                     'company_id' => $payment->company_id, 'company_gateway_id' => $payment->company_gateway_id,
@@ -78,7 +86,12 @@ class Reconcile
                     return;
                 }
                 if ($stalled) {
-                    $total = Refund::total($charge, $payment);
+                    try {
+                        $total = Refund::total($charge, $payment);
+                    } catch (ApiException) {
+                        $driver->alert('reconcile_inconclusive', $payment, $hash);
+                        return;
+                    }
                     if ($total !== 0) {
                         $driver->alert('refund_remote_detected', $payment, $hash);
                         return;
@@ -86,9 +99,14 @@ class Reconcile
                     $hash->withData('pagarme_refund', null);
                 }
                 if (self::detached($hash)) {
-                    $safe = in_array($charge['status'] ?? null, ['failed', 'canceled'], true)
-                        && ((($charge['paid_amount'] ?? null) === 0 && ($charge['amount'] ?? null) === (int) round($payment->amount * 100))
-                            || Refund::total($charge, $payment) === (int) round($payment->amount * 100));
+                    $safe = self::unpaid($charge) && ($charge['amount'] ?? null) === (int) round($payment->amount * 100);
+                    if (! $safe && ($charge['status'] ?? null) === 'canceled') {
+                        try {
+                            $safe = Refund::total($charge, $payment) === (int) round($payment->amount * 100);
+                        } catch (ApiException) {
+                            // An inconclusive cancellation stays blocked and alerts below.
+                        }
+                    }
                     $hash->withData('pagarme_remote_released', $safe);
                     if (! $safe) {
                         $driver->alert('deleted_payment_remote_active', $payment, $hash);
@@ -96,17 +114,23 @@ class Reconcile
                     return;
                 }
             }
-            if (! $payment && in_array($charge['status'] ?? null, ['failed', 'canceled'], true) && ($charge['paid_amount'] ?? null) === 0
+            if (! $payment && self::unpaid($charge)
                 && ($charge['customer']['id'] ?? null) === ($attempt['customer_id'] ?? null)
                 && ($charge['currency'] ?? null) === 'BRL' && ($charge['payment_method'] ?? null) === 'credit_card'
                 && ($charge['amount'] ?? null) === (int) round($hash->amount_with_fee() * 100)) {
                 $hash->withData('pagarme_attempt', array_replace($attempt, ['state' => 'declined', 'message' => 'Cobrança não realizada, confirmada pela conciliação.']));
                 return;
             }
+            if (! $payment && in_array($charge['status'] ?? null, ['failed', 'canceled'], true)) {
+                $driver->alert('reconcile_inconclusive', null, $hash);
+                return;
+            }
             $previousFailure = $hash->data->pagarme_reversal_failed ?? false;
             $restore = ApplicationDateResolver::install();
             try {
                 (new Webhook($driver))->apply($hash, $charge, $invoices, reconciling: true);
+            } catch (ApiException) {
+                $driver->alert('reconcile_inconclusive', $payment, $hash);
             } catch (\Throwable $exception) {
                 if ($previousFailure && ($hash->refresh()->data->pagarme_reversal_failed ?? false)) {
                     $driver->alert('pending_reversal_failed', $payment, $hash);
@@ -131,48 +155,62 @@ class Reconcile
             'company_id' => $this->driver->company_gateway->company_id,
             'company_gateway_id' => $this->driver->company_gateway->id, 'client_id' => $this->driver->client->id,
         ])->value('customer_id');
-        $legacyCode = 'invoice_' . $hash->invoices()[0]->invoice_id;
-        $orders = $api->findOrders($legacyCode, $customer);
+        $orders = $api->findOrders($hash->hash, $customer);
         $matches = $this->matches($orders, $hash, $customer);
-        $possiblyFound = count($matches) > 0 || ! empty($orders['paging']['next']);
-        if (count($matches) !== 1 || ! empty($orders['paging']['next'])) {
-            if (isset($attempt['reference'])) {
-                $orders = $api->findOrders($attempt['reference'], $customer);
-                $matches = $this->matches($orders, $hash, $customer);
-            } else {
-                // v5 has no metadata filter: legacy references require a complete customer listing.
-                $matches = [];
-                for ($page = 1; $page <= 2; $page++) {
-                    $orders = $api->findCustomerOrders($customer, $page);
-                    $matches = array_merge($matches, $this->matches($orders, $hash, $customer));
-                    if (empty($orders['paging']['next'])) {
-                        break;
-                    }
-                }
+        if ($orders['data'] === [] && empty($orders['paging']['next'])) {
+            if ($this->olderThan30Minutes($hash)) {
+                $hash->withData('pagarme_attempt', array_replace($attempt, ['state' => 'not_found']));
+                $hash->withData('pagarme_invalidated', true);
             }
-            if (! $possiblyFound && ! $matches && empty($orders['paging']['next'])
-                && (! isset($attempt['reference']) || $orders['data'] === [])) {
-                if ($hash->created_at->lt(now()->subMinutes(30))) {
-                    $hash->withData('pagarme_attempt', array_replace($attempt, ['state' => 'not_found']));
-                    $hash->withData('pagarme_invalidated', true);
-                }
-                return null;
-            }
+            return null;
         }
         if (count($matches) !== 1 || ! empty($orders['paging']['next'])) {
-            // shortcut: stop after two legacy pages to stay within the invoice lease; larger histories need manual verification.
             $this->driver->alert('webhook_ambiguous_order', null, $hash);
             return null;
         }
         $order = $api->getOrder(Payload::id($matches[0]['id'] ?? null, 'or'));
         if (($order['metadata']['payment_hash'] ?? null) !== $hash->hash || ($order['customer']['id'] ?? null) !== $customer
-            || ! in_array($order['code'] ?? null, [$legacyCode, $hash->hash], true) || count($order['charges'] ?? []) !== 1) {
+            || ($order['code'] ?? null) !== $hash->hash || count($order['charges'] ?? []) !== 1) {
             $this->driver->alert('webhook_incompatible_attempt', null, $hash);
             return null;
         }
         $chargeId = Payload::id($order['charges'][0]['id'] ?? null, 'ch');
         $hash->withData('pagarme_attempt', array_replace($attempt, ['charge_id' => $chargeId]));
         return $api->getCharge($chargeId);
+    }
+
+    private function olderThan30Minutes(PaymentHash $hash): bool
+    {
+        $started = $hash->data->pagarme_attempt->started_at ?? null;
+        return is_string($started) && Carbon::parse($started)->lt(now()->subMinutes(30));
+    }
+
+    private static function unpaid(array $charge): bool
+    {
+        return in_array($charge['status'] ?? null, ['failed', 'canceled'], true)
+            && (($charge['paid_amount'] ?? null) === 0
+                || ($charge['status'] === 'failed' && ! array_key_exists('paid_amount', $charge)));
+    }
+
+    private function manualCharge(PaymentHash $hash, string $id): array
+    {
+        $charge = $this->driver->api()->getCharge($id);
+        $order = $this->driver->api()->getOrder(Payload::id($charge['order']['id'] ?? null, 'or'));
+        $attempt = (array) ($hash->data->pagarme_attempt ?? []);
+        $amount = (int) round($hash->amount_with_fee() * 100);
+        if (($order['metadata']['payment_hash'] ?? null) !== $hash->hash || ($order['code'] ?? null) !== $hash->hash
+            || count($order['charges'] ?? []) !== 1 || ($order['charges'][0]['id'] ?? null) !== $id
+            || ($order['customer']['id'] ?? null) !== ($attempt['customer_id'] ?? null)
+            || ($charge['customer']['id'] ?? null) !== ($attempt['customer_id'] ?? null)
+            || ($charge['payment_method'] ?? null) !== 'credit_card' || ($charge['currency'] ?? null) !== 'BRL'
+            || ($hash->data->pagarme_currency ?? null) !== 'BRL' || ($charge['amount'] ?? null) !== $amount
+            || (isset($charge['paid_amount']) && ! in_array($charge['paid_amount'], [0, $amount], true))
+            || (isset($attempt['charge_id']) && $attempt['charge_id'] !== $id)
+            || ($hash->payment && $hash->payment->transaction_reference !== $id)) {
+            throw new ApiException();
+        }
+        $hash->withData('pagarme_attempt', array_replace($attempt, ['charge_id' => $id]));
+        return $charge;
     }
 
     private function matches(array $orders, PaymentHash $hash, string $customer): array

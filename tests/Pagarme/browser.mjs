@@ -4,7 +4,7 @@ import { reconcileTests } from './reconcile.mjs';
 import { webhookTests } from './webhook.mjs';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const base = 'http://localhost:8016';
@@ -68,7 +68,9 @@ let scriptFailure = false;
 const errors = [];
 let context;
 let page;
-const hasSensitive = text => text.includes(pan) || text.includes(secret) || new RegExp(`(?<![0-9])${cvv}(?![0-9])`).test(text);
+const hasSensitive = text => text.includes(pan) || text.includes(secret) || new RegExp(`(?<![0-9])${cvv}(?![0-9])`).test(text.replace(/(?<![a-f0-9])[a-f0-9]{64}(?![a-f0-9])/gi, '[HASH]'));
+assert(!hasSensitive(createHash('sha256').update(JSON.stringify(['ch_Stub21', 'paid', 0])).digest('hex')));
+for (const value of [JSON.stringify({ password: cvv }), `password=${cvv}`, `cvv=${cvv}`, `prefix${cvv}suffix`, pan, secret]) assert(hasSensitive(value));
 async function openPortal(client) {
   if (context) {
     await Promise.all(pendingResponses);

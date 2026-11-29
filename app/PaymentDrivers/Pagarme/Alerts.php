@@ -24,7 +24,13 @@ class Alerts
         }
         $company = $driver->company_gateway->company;
         $invoice ??= $hash?->fee_invoice;
-        $scope = $operation === 'credentials_rejected' ? now()->utc()->format('Y-m-d-H') : ($invoice?->id ?? $reference ?? 'company');
+        $scope = match ($operation) {
+            'credentials_rejected' => now()->utc()->format('Y-m-d-H'),
+            'recurring_auto_bill_disabled' => $invoice?->id . ':' . PaymentHash::where('fee_invoice_id', $invoice?->id)
+                ->where('data->pagarme_token_billing_started', true)->latest('id')->value('hash'),
+            'auto_bill_exhausted', 'auto_bill_small_balance' => $invoice?->id,
+            default => $reference ?? $hash?->hash ?? $payment?->transaction_reference ?? 'company',
+        };
         $key ??= hash('sha256', "{$company->id}:{$operation}:{$scope}");
         Cache::store('redis')->lock("pagarme:alert:{$key}", 120)->block(5, function () use ($driver, $company, $operation, $payment, $hash, $invoice, $reference, $key) {
             $query = SystemLog::where('company_id', $company->id)->where('type_id', 9001)->where('log->pagarme_alert_key', $key);
@@ -36,7 +42,23 @@ class Alerts
                 ], SystemLog::CATEGORY_GATEWAY_RESPONSE, SystemLog::EVENT_GATEWAY_FAILURE, 9001, $driver->client, $company);
                 $log = $query->firstOrFail();
             }
+        });
+        InvoiceLock::afterRelease(function () use ($driver, $key) {
+            try {
+                self::deliver($driver, $key);
+            } catch (\Throwable) {
+                // The recorded mail_pending alert is retried without masking the payment result.
+            }
+        });
+    }
+
+    private static function deliver(PagarmePaymentDriver $driver, string $key): void
+    {
+        $company = $driver->company_gateway->company;
+        Cache::store('redis')->lock("pagarme:alert:{$key}", 120)->block(5, function () use ($driver, $company, $key) {
+            $log = SystemLog::where('company_id', $company->id)->where('type_id', 9001)->where('log->pagarme_alert_key', $key)->firstOrFail();
             $data = (array) $log->log;
+            $operation = $data['operation'];
             $sent = $data['emailed_users'] ?? [];
             $message = match ($operation) {
                 'recurring_auto_bill_disabled' => 'Fatura recorrente aberta com cobrança automática desligada.',
@@ -54,7 +76,7 @@ class Alerts
                 'deleted_payment_remote_active' => 'Pagamento local excluído ou desvinculado com cobrança remota ainda ativa. Nova cobrança bloqueada.',
                 default => 'A conciliação encontrou uma referência incompatível ou ambígua. Confira o pedido e a fatura antes de cobrar novamente.',
             };
-            $text = "Pagar.me — {$operation}\n{$message}\nEmpresa: {$company->id}. Fatura: " . ($invoice?->id ?? 'não identificada') . '. Referência: ' . ($reference ?? $hash?->hash ?? $payment?->transaction_reference ?? 'empresa') . '. Consulte o log do sistema 9001.';
+            $text = "Pagar.me — {$operation}\n{$message}\nEmpresa: {$company->id}. Fatura: " . ($data['invoice_id'] ?? 'não identificada') . '. Referência: ' . ($data['reference'] ?? $data['payment_hash'] ?? 'empresa') . '. Consulte o log do sistema 9001.';
             $pending = false;
             foreach ($company->company_users()->whereNull('company_user.deleted_at')->where(fn ($q) => $q->where('is_admin', true)->orWhere('is_owner', true))->with('user')->get() as $member) {
                 $user = $member->user;
@@ -86,9 +108,7 @@ class Alerts
         foreach (SystemLog::where('company_id', $driver->company_gateway->company_id)->where('type_id', 9001)
             ->where('log->mail_pending', true)->lazyById(100) as $log) {
             $data = (array) $log->log;
-            self::send($driver, $data['operation'], Payment::withTrashed()->find($data['payment_id']),
-                PaymentHash::where('hash', $data['payment_hash'])->first(), Invoice::withTrashed()->find($data['invoice_id']),
-                $data['reference'] ?? null, $data['pagarme_alert_key']);
+            self::deliver($driver, $data['pagarme_alert_key']);
         }
     }
 }

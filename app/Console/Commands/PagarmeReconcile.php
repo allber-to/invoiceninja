@@ -19,7 +19,7 @@ class PagarmeReconcile extends Command
 {
     use MakesHash;
 
-    protected $signature = 'pagarme:reconcile {--company= : ID numérico da empresa} {--invoice= : ID público da fatura}';
+    protected $signature = 'pagarme:reconcile {--company= : ID numérico da empresa} {--invoice= : ID público da fatura} {--hash= : Referência da tentativa} {--charge= : Charge conferida no painel}';
     protected $description = 'Concilia tentativas Pagar.me e alerta administradores; nunca inicia cobrança ou estorno remoto.';
 
     public function handle(): int
@@ -29,12 +29,18 @@ class PagarmeReconcile extends Command
             $this->error('Use --company=ID numérico e, opcionalmente, --invoice=ID público.');
             return self::FAILURE;
         }
+        if (($this->option('charge') || $this->option('hash'))
+            && (! $this->option('invoice') || ! preg_match('/^[a-zA-Z0-9]{1,64}$/D', $this->option('hash') ?? '')
+                || ! preg_match('/^ch_[a-zA-Z0-9]{1,32}$/D', $this->option('charge') ?? ''))) {
+            $this->error('Resolução manual exige --company, --invoice, --hash e --charge válidos.');
+            return self::FAILURE;
+        }
         $invoiceId = $this->option('invoice') ? $this->decodePrimaryKey($this->option('invoice')) : null;
         if ($this->option('invoice') && ! $invoiceId) {
             $this->error('Fatura inválida.');
             return self::FAILURE;
         }
-        $lock = Cache::store('redis')->lock('pagarme:reconcile', 7200);
+        $lock = Cache::store('redis')->lock('pagarme:reconcile', 3000);
         if (! $lock->get()) {
             $this->warn('Conciliação já em andamento.');
             return self::FAILURE;
@@ -54,7 +60,11 @@ class PagarmeReconcile extends Command
                         ->whereHas('fee_invoice', fn ($q) => $q->where('company_id', $gateway->company_id))
                         ->when($invoiceId, fn ($q) => $q->where(fn ($q) => $q->where('fee_invoice_id', $invoiceId)
                             ->orWhereJsonContains('data->pagarme_attempt->invoice_ids', $invoiceId)))
+                        ->when($this->option('hash'), fn ($q) => $q->where('hash', $this->option('hash')))
                         ->where(function ($q) {
+                            if ($this->option('charge')) {
+                                return;
+                            }
                             $q->whereIn('data->pagarme_attempt->state', ['uncertain', 'in_progress'])
                                 ->orWhereNotNull('data->pagarme_refund')
                                 ->orWhereHas('payment', fn ($q) => $q->where('status_id', Payment::STATUS_PENDING))
@@ -66,7 +76,7 @@ class PagarmeReconcile extends Command
                         $found = true;
                         $driver = $gateway->driver($hash->fee_invoice->client);
                         try {
-                            (new Reconcile($driver))->run($hash);
+                            (new Reconcile($driver))->run($hash, $this->option('charge'));
                             $this->line('Fatura ' . $hash->fee_invoice->hashed_id . ': ' . ($hash->refresh()->data->pagarme_attempt->state ?? 'consultada') . '. Consulte os alertas 9001.');
                         } catch (LockTimeoutException) {
                             $this->line('Fatura ocupada; a próxima execução tentará novamente.');
@@ -75,6 +85,9 @@ class PagarmeReconcile extends Command
                             $driver->logFailure('reconcile', (int) $exception->getCode(), $exception);
                             $this->error('Conciliação não concluída; fatura preservada. Consulte o log 9001.');
                         }
+                    }
+                    if ($this->option('charge')) {
+                        continue;
                     }
                     $invoices = Invoice::where('company_id', $gateway->company_id)->where('is_deleted', false)
                         ->whereIn('status_id', [Invoice::STATUS_SENT, Invoice::STATUS_PARTIAL])->where('balance', '>', 0)
@@ -113,6 +126,9 @@ class PagarmeReconcile extends Command
             $lock->release();
         }
         if ($invoiceId && ! $found) {
+            if ($this->option('charge')) {
+                return self::FAILURE;
+            }
             $this->line('Nenhuma pendência Pagar.me encontrada para essa empresa e fatura.');
         }
         return $failures ? self::FAILURE : self::SUCCESS;

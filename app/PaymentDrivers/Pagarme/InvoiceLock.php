@@ -8,6 +8,17 @@ use Illuminate\Support\Facades\Cache;
 class InvoiceLock
 {
     private static array $owners = [];
+    private static array $afterRelease = [];
+
+    public static function afterRelease(callable $operation): void
+    {
+        $fiber = \Fiber::getCurrent() ? spl_object_id(\Fiber::getCurrent()) : 0;
+        if (array_filter(array_keys(self::$owners), fn ($key) => str_ends_with($key, ":{$fiber}"))) {
+            self::$afterRelease[$fiber][] = $operation;
+        } else {
+            $operation();
+        }
+    }
 
     public static function runMany(int $companyId, array $invoiceIds, callable $operation, int $waitSeconds = 0, bool $throughRequest = false): mixed
     {
@@ -49,6 +60,14 @@ class InvoiceLock
         $release = function () use ($scope, $lock) {
             unset(self::$owners[$scope]);
             $lock->release();
+            self::afterRelease(function () {
+                $fiber = \Fiber::getCurrent() ? spl_object_id(\Fiber::getCurrent()) : 0;
+                $callbacks = self::$afterRelease[$fiber] ?? [];
+                unset(self::$afterRelease[$fiber]);
+                foreach ($callbacks as $callback) {
+                    $callback();
+                }
+            });
         };
         try {
             $result = $operation();

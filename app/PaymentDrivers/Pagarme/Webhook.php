@@ -99,9 +99,9 @@ class Webhook
         }
         $this->driver->client = $hash->fee_invoice->client;
         $this->driver->setPaymentHash($hash);
-        if (! $payment && (! in_array($order['code'] ?? null, [$hash->hash, 'invoice_' . $hash->invoices()[0]->invoice_id], true)
+        if (! $payment && (($order['code'] ?? null) !== $hash->hash
             || ($order['customer']['id'] ?? null) !== ($charge['customer']['id'] ?? null))) {
-            $this->driver->alert('webhook_unmatched_order', null, $hash);
+            $this->driver->alert('webhook_unmatched_order', null, $hash, reference: $id);
             return;
         }
         $ids = array_column($hash->invoices(), 'invoice_id');
@@ -126,6 +126,7 @@ class Webhook
         $gateway = $this->driver->company_gateway;
         $id = Payload::id($charge['id'] ?? null, 'ch');
         $payment = $this->payment($id);
+        $event = hash('sha256', json_encode([$id, $charge['status'] ?? null, $charge['canceled_amount'] ?? 0]));
         $customer = $charge['customer']['id'] ?? null;
         $expected = $hash->data->pagarme_attempt->customer_id ?? DB::table('pagarme_customers')->where([
             'company_id' => $gateway->company_id, 'company_gateway_id' => $gateway->id,
@@ -137,11 +138,11 @@ class Webhook
         }
         if (! is_string($customer) || $customer !== $expected || ($charge['payment_method'] ?? null) !== 'credit_card'
             || ($payment && $payment->client_id !== $this->driver->client->id)) {
-            $this->driver->alert('webhook_identity_mismatch', $payment, $hash);
+            $this->driver->alert('webhook_identity_mismatch', $payment, $hash, reference: $event);
             return;
         }
         if (($charge['currency'] ?? null) !== 'BRL' || ($hash->data->pagarme_currency ?? null) !== 'BRL') {
-            $this->driver->alert('paid_amount_currency_mismatch', $payment, $hash);
+            $this->driver->alert('paid_amount_currency_mismatch', $payment, $hash, reference: $event);
             return;
         }
         $status = $charge['status'] ?? null;
@@ -152,25 +153,25 @@ class Webhook
             $attempt = (array) ($hash->data->pagarme_attempt ?? []);
             $amount = $status === 'paid' ? ($charge['paid_amount'] ?? $charge['amount'] ?? null) : ($charge['amount'] ?? null);
             if (is_int($amount) && $amount > (int) round($hash->amount_with_fee() * 100)) {
-                $this->driver->alert('order_amount_exceeded', null, $hash);
+                $this->driver->alert('order_amount_exceeded', null, $hash, reference: $event);
             }
             if (($charge['currency'] ?? null) !== 'BRL' || ($hash->data->pagarme_currency ?? null) !== 'BRL'
                 || $this->driver->client->getCurrencyCode() !== 'BRL' || ! is_int($amount)
                 || $amount !== (int) round($hash->amount_with_fee() * 100)) {
-                $this->driver->alert('paid_amount_currency_mismatch', null, $hash);
+                $this->driver->alert('paid_amount_currency_mismatch', null, $hash, reference: $event);
                 return;
             }
             if ($hash->payment_id || ($hash->data->pagarme_invalidated ?? false) || $hash->credits_total() > 0
                 || ! in_array($attempt['state'] ?? null, ['in_progress', 'uncertain'], true)
                 || (isset($attempt['charge_id']) && $attempt['charge_id'] !== $id)) {
-                $this->driver->alert('webhook_incompatible_attempt', null, $hash);
+                $this->driver->alert('webhook_incompatible_attempt', null, $hash, reference: $event);
                 return;
             }
             foreach ($invoices as $invoice) {
                 $invoice->refresh();
                 $allocation = collect($hash->invoices())->first(fn ($item) => $item->invoice_id === $invoice->hashed_id);
                 if (! $invoice->isPayable() || $allocation->amount <= 0 || round($allocation->amount * 100) > round($invoice->balance * 100)) {
-                    $this->driver->alert('webhook_incompatible_balance', null, $hash);
+                    $this->driver->alert('webhook_incompatible_balance', null, $hash, reference: $event);
                     return;
                 }
             }
@@ -178,7 +179,7 @@ class Webhook
         }
         if ($payment->status_id === Payment::STATUS_PENDING && in_array($status, ['failed', 'canceled'], true)) {
             try {
-                DB::transaction(function () use ($payment, $hash, $invoices) {
+                DB::transaction(function () use ($payment, $hash, $invoices, $event) {
                     $payment = $payment->service()->deletePayment();
                     $payment->status_id = Payment::STATUS_FAILED;
                     $payment->save();
@@ -189,7 +190,7 @@ class Webhook
                     }
                     $hash->withData('pagarme_attempt', array_replace((array) $hash->data->pagarme_attempt, ['state' => 'declined']));
                     $hash->withData('pagarme_remote_released', true);
-                    $this->driver->alert('pending_reversed', $payment, $hash);
+                    $this->driver->alert('pending_reversed', $payment, $hash, reference: $event);
                 });
                 $hash->refresh()->withData('pagarme_reversal_failed', false);
             } catch (\Throwable $exception) {
@@ -224,17 +225,17 @@ class Webhook
             }
         }
         if ($remaining || $payment->credits()->exists()) {
-            $this->driver->alert('webhook_refund_allocation_mismatch', $payment, $hash);
+            $this->driver->alert('webhook_refund_allocation_mismatch', $payment, $hash, reference: $event);
             return;
         }
-        DB::transaction(function () use ($payment, $allocations, $total, $local, $hash, $intent, $status) {
+        DB::transaction(function () use ($payment, $allocations, $total, $local, $hash, $intent, $status, $event) {
             $payment->service()->refundPayment([
                 'amount' => ($total - $local) / 100, 'invoices' => $allocations, 'date' => now()->toDateString(),
                 'gateway_refund' => false, 'via_webhook' => true, 'email_receipt' => false,
             ]);
             if ($status === 'chargedback' || ! isset($intent['before'], $intent['target'])
                 || $local < $intent['before'] || $total !== $intent['target']) {
-                $this->driver->alert('external_refund_or_chargeback', $payment, $hash);
+                $this->driver->alert('external_refund_or_chargeback', $payment, $hash, reference: $event);
             }
         });
     }

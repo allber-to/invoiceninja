@@ -52,13 +52,6 @@ class ApiClient
         return $this->request('GET', '/orders?' . http_build_query(['code' => $code, 'customer_id' => $customerId, 'size' => 30]));
     }
 
-    public function findCustomerOrders(string $customerId, int $page): array
-    {
-        Payload::id($customerId, 'cus');
-
-        return $this->request('GET', '/orders?' . http_build_query(['customer_id' => $customerId, 'size' => 30, 'page' => $page]));
-    }
-
     public function getOrder(string $id): array
     {
         Payload::id($id, 'or');
@@ -120,7 +113,11 @@ class ApiClient
         $status = $response->getStatusCode();
         if ($status < 200 || $status >= 300) {
             if (in_array($status, [401, 403], true) && $this->onUnauthorized) {
-                ($this->onUnauthorized)();
+                try {
+                    ($this->onUnauthorized)();
+                } catch (\Throwable) {
+                    // Alert delivery must preserve the original authentication failure.
+                }
             }
             throw new ApiException($status);
         }

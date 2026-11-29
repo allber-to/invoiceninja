@@ -530,3 +530,397 @@ Suíte 006–009 completa, repetições nativas em amd64, comparação com a ofi
 do backend atual continuam pré-condições. A comparação local não autoriza deploy.
 
 Verificação final: Gitleaks dos arquivos novos/alterados, pacote, logs finais e evidência: exit 0, zero achados. git diff --check: limpo.
+
+
+CORREÇÃO R2 — 29/11/2026 — PARECERES OPUS E ASTRA R2 LIDOS INTEGRALMENTE
+Esta seção registra a configuração final e substitui as ressalvas de JIT das execuções
+anteriores, mantidas acima como histórico. Escopo: INI/Dockerfile/verificador, testes,
+runbook e story. Driver, core e ApplicationDateResolver da 009 intocados.
+Sem release, push, EasyPanel, WHMCS, cPanel, API real ou acesso à produção.
+
+1. JIT DESLIGADO POR PADRÃO / OPCACHE PRESERVADO
+Imagem: /usr/local/etc/php/conf.d/zz-allberto-jit.ini, opcache.jit="off".
+CLI no build: ini_get('opcache.jit') === 'off'; opcache.enable === '1'.
+FPM nos três runners: opcache.jit=off, jit.on=false, opcache.enabled=true e zero
+falhas das fábricas; não usa --jit-off nem montagem de INI para homologar a imagem.
+A sonda runtime.php executa 5000 chamadas por fábrica em cada requisição (200000
+em 20 HTTP). run.py a executa no mesmo FPM depois da suíte de negócio, sem reinício.
+image_check.py/fpm_check.py/run.py agora recusam qualquer contagem de falhas != 0.
+Autoverificação da guarda extraída por AST: zero aceito e uma falha rejeitada nos
+três scripts (exit 0); não basta imprimir a contagem.
+
+Comando: python3 tests/Pagarme/build_check.py (exit 0).
+PASS build arm64: URL/SHA padrão sem build-args; exit=0
+PASS build arm64: imagem corrigida, pacote local e SHA padrão; exit=0
+PASS build amd64: imagem corrigida, pacote local e SHA padrão; exit=0
+PASS build arm64: JIT ativo rejeitado; exit=1
+PASS build arm64: pacote alterado rejeitado pelo SHA padrão; exit=1
+PASS build arm64: original alterado: app/Models/Gateway.php; exit=1
+PASS build arm64: original alterado: app/Services/Invoice/InvoiceService.php; exit=1
+PASS build arm64: original alterado: app/Console/Kernel.php; exit=1
+IDs locais (não são digests de publicação em registry):
+arm64 sha256:bc8749efe37c2452b4249a998b41035fd425d4783ed18adac0f96f8ca84e3400
+amd64 sha256:cfce1e72a5a8fb34eab92dd56433c0067df5c0f6931b4493b503350a923ee8e0
+
+2. REVERSÃO / 3. NEGATIVO DE RESOLVE
+Runbook: reset altera somente auto_bill_tries; não escreve auto_bill_enabled.
+O teste exercita habilitação false e true, preservando saldo/pagamento, após a
+reversão/restauração com apenas FPM; seleção vazia continua rejeitada.
+Novo negativo: resolve(?Paymentable, string) -> resolve(Paymentable, string).
+Cada negativo exige a mensagem específica do contrato, e não só exit diferente de zero.
+Comandos: python3 tests/Pagarme/verify_check.py arm64 (e amd64); ambos exit 0.
+PASS arm64 verify: imagem íntegra; exit=0
+PASS arm64 verify: Gateway sem 9001; exit=1
+PASS arm64 verify: agendamento removido; exit=1
+PASS arm64 verify: agendamento comentado; exit=1
+PASS arm64 verify: refresh antes da trava; exit=1
+PASS arm64 verify: trava removida, original em comentário; exit=1
+PASS arm64 verify: assinatura resolve alterada; exit=1
+PASS arm64 verify: assinatura resolveTimestamp alterada; exit=1
+PASS arm64 verify: arquivo do driver ausente; exit=1
+PASS arm64 verify: ensure-gateway não registrado; exit=1
+PASS amd64 verify: imagem íntegra; exit=0
+PASS amd64 verify: Gateway sem 9001; exit=1
+PASS amd64 verify: agendamento removido; exit=1
+PASS amd64 verify: agendamento comentado; exit=1
+PASS amd64 verify: refresh antes da trava; exit=1
+PASS amd64 verify: trava removida, original em comentário; exit=1
+PASS amd64 verify: assinatura resolve alterada; exit=1
+PASS amd64 verify: assinatura resolveTimestamp alterada; exit=1
+PASS amd64 verify: arquivo do driver ausente; exit=1
+PASS amd64 verify: ensure-gateway não registrado; exit=1
+
+4. DOCUMENTAÇÃO / CRITÉRIO 5
+Story e runbook exigem configuração definitiva JIT off/OPcache ativo, homologação
+nativa da imagem exata e decisão explícita do proprietário sobre o risco residual
+herdado da oficial, referenciada à classificação sanitizada. Decisão não presumida.
+As propostas integrais de Opus e Astra constam no Registro de mudanças da story;
+o critério 5 aprovado não foi alterado. Story: somente Arquivos, Registro de mudanças
+e atualização da lista de pré-condições existente. Docs/deploy ficam sem commit.
+Revalidação dos achados anteriores nas imagens novas e na oficial (mesmo digest):
+PASS classificação arm64: 650 achados; 250 arquivos idênticos à oficial; valores omitidos
+PASS classificação amd64: 648 achados; 249 arquivos idênticos à oficial; valores omitidos
+PASS total classificado: 1298 ocorrências; relatório só com metadados
+
+O relatório regenerado é byte a byte igual a credentials-010-r1.md: 429 ocorrências
+inócuas por arquitetura; 221 arm64/219 amd64 pendentes. Nenhum valor/credencial foi
+impresso ou validado externamente. Arrays ENV idênticos à oficial nas duas imagens.
+A varredura integral histórica não foi repetida: revalidaram-se todos os caminhos
+inventariados e varreu-se o material acrescentado. Limite herdado: compactados aninhados.
+Gitleaks de fontes alteradas, deploy/docs e pacote: exit 0, zero achados.
+
+PACOTE
+python3 tests/Pagarme/package_check.py: exit 0; 28 arquivos, determinismo,
+permissões e rejeição de routes/bootstrap/composer.json fora da lista preservados.
+SHA-256: 5af6e14d2f80713d673969d03fa19e3d59ac75930c4094987736920768fe97f6
+O INI pertence ao contexto Docker; nenhum arquivo do overlay mudou, por isso o SHA
+permanece igual. Pacote local ignorado pelo Git; nenhuma publicação.
+
+CICLOS AMD64 EMULADO (R2)
+Comando: python3 tests/Pagarme/image_check.py amd64; exit 0, sem override de JIT.
+Execução usa DOCKER_CONFIG temporário vazio e DOCKER_HOST do contexto local para
+não acionar o helper de credenciais do desktop. A primeira preparação foi interrompida
+nesse helper antes de criar o projeto; não foi uma falha de HTTP/negócio.
+PASS amd64: volume existente criado pela imagem oficial, fatura 100/pagamento 25/saldo 75
+PASS amd64 C2 existente: healthy, migração e lista HTTP sem limpeza manual de cache
+PASS amd64 C3: reinício preserva gateway, fatura, pagamento e valores
+PASS amd64 reversão pausada: somente FPM, sem scheduler/workers
+PASS amd64 C4: oficial saudável, fatura/pagamento vinculado à Pagar.me acessíveis por API e preservados; driver 9001 ausente/sem métodos
+PASS amd64 runbook: reset recusa seleção vazia, zera tentativas e preserva auto_bill_enabled=false/true, saldo/pagamento
+PASS amd64 C2 novo: banco vazio migrado/semeado, conta e gateway HTTP disponíveis automaticamente
+PASS amd64 C3 novo: segundo boot preserva dados e visibilidade
+PASS config:cache preserva pagarme.api_base_url; fluxo usa somente o stub
+PASS migração aplicada, reexecutada duas vezes, cache invalidado e credenciais preservadas
+PASS trava Redis por fatura: exclusão, liberação após erro e isolamento de empresa
+PASS 008 rodada 3 trava: reentrância pelo dono, isolamento entre Fibers, lease perdido bloqueado e liberação só pelo dono externo
+PASS 009A trava: todas as faturas protegidas, IDs repetidos aceitos sem deadlock, liberação conjunta e lista vazia rejeitada
+PASS 009A R1 ciclo da trava: todas as faturas continuam presas após o driver, término libera todas; falha de aquisição libera só as próprias travas
+PASS 009A R1 data contábil: data original evita fábrica timestamp; meia-noite legada, virada de dia, UTC, horário de verão e ausência preservados
+PASS amd64: ressalva 009A R1 data contábil executada na imagem
+PASS amd64 Carbon HTTP: 20 requisições/200000 chamadas; processos=2; falhas=0
+{"php": "8.5.12", "carbon": "3.14.2", "arch": "x86_64", "sapi": "fpm-fcgi", "pid": 2715, "opcache.jit": "off", "jit": {"enabled": true, "on": false, "kind": 0, "opt_level": 0, "opt_flags": 0, "buffer_size": 67108848, "buffer_free": 67106491}, "opcache.enabled": true, "factories": {"createFromTimestampUTC": {"calls": 5000, "failures": 0, "error": null}, "createFromTimestamp": {"calls": 5000, "failures": 0, "error": null}}, "resolved": "2026-11-28"}
+PASS amd64: limpeza exclusiva do projeto 010
+
+FPM ISOLADO (R2)
+Comando: python3 tests/Pagarme/fpm_check.py; exit 0.
+PASS arm64 FPM HTTP isolado: 20 requisições, 200000 chamadas, falhas=0
+{"php": "8.5.12", "carbon": "3.14.2", "arch": "aarch64", "sapi": "fpm-fcgi", "pid": 9, "opcache.jit": "off", "jit": {"enabled": true, "on": false, "kind": 0, "opt_level": 0, "opt_flags": 0, "buffer_size": 67108848, "buffer_free": 67104964}, "opcache.enabled": true, "factories": {"createFromTimestampUTC": {"calls": 5000, "failures": 0, "error": null}, "createFromTimestamp": {"calls": 5000, "failures": 0, "error": null}}, "resolved": "2026-11-28"}
+PASS amd64 FPM HTTP isolado: 20 requisições, 200000 chamadas, falhas=0
+{"php": "8.5.12", "carbon": "3.14.2", "arch": "x86_64", "sapi": "fpm-fcgi", "pid": 9, "opcache.jit": "off", "jit": {"enabled": true, "on": false, "kind": 0, "opt_level": 0, "opt_flags": 0, "buffer_size": 67108848, "buffer_free": 67106491}, "opcache.enabled": true, "factories": {"createFromTimestampUTC": {"calls": 5000, "failures": 0, "error": null}, "createFromTimestamp": {"calls": 5000, "failures": 0, "error": null}}, "resolved": "2026-11-28"}
+
+TESTES PUROS NO CLI DA IMAGEM ARM64
+Além do harness de compatibilidade PHP 8.3 do runner, pure.php foi executado na
+imagem allberto-backend:010-arm64/PHP 8.5.12, rede none, montando somente testes,
+entrypoint php, sem banco ou configuração real; exit 0:
+PASS getMethods: cartão, refund, token_billing e eventos
+PASS documento, fallback e cliente: endereço só completo, número/complemento preservados quando presentes
+PASS bandeiras abertas saneadas (30 caracteres/unknown); id, final e validade inválidos rejeitados
+PASS HTTP simulado: Basic Auth, TLS, timeouts, idempotência, POST/DELETE e erros sem corpo
+PASS 009B R1 alerta 8: falha no callback preserva ApiException 401/403 original
+PASS 009A API: GET charge/pedido confere ID; caminho inválido rejeitado; DELETE usa centavos e Idempotency-Key
+PASS pedido em 1x, centavos, descritor, metadata e idempotência; PHP 8.5.12
+PASS 007 R1 descritor: vazio/espaços omitidos; zero preservado; limite de 13 caracteres inclusive com acentos
+PASS 007 payload: token novo sem CVV aberto, salvo exige CVV válido, somente BRL, UF/CEP/país inválidos rejeitados
+PASS 007 recusas: validade, limite, CVV, bloqueio, segurança, modalidade, indisponibilidade e fallback; nunca ecoa texto remoto
+PASS 008 payload: cartão salvo sem CVV, endereço opcional, portal preservado e 401/403 genéricos
+
+5. SUÍTE COMPLETA ARM64 NA IMAGEM NOVA / FPM AQUECIDO
+Comando: PAGARME_TEST_IMAGE=allberto-backend:010-arm64
+PLAYWRIGHT_MODULE=<Playwright instalado> python3 tests/Pagarme/run.py
+Exit 0; 178 PASS; 14 tokenizações interceptadas; zero chamadas à API externa.
+Não há montagem do driver/core: a aplicação usa os arquivos da imagem construída.
+Somente os testes, stub e mapa Nginx descartáveis são montados. O harness puro do
+runner usa PHP 8.3 por compatibilidade, com vendor da imagem; também executamos
+pure.php no CLI PHP 8.5.12 da imagem nova (saída acima). Fluxos HTTP/integração,
+webhook, estorno, cobrança automática e conciliação usam a imagem nova/PHP 8.5.12.
+A sonda ocorre após browser.mjs, antes de down, sem reiniciar FPM; três processos
+observados, zero falhas em 200000 chamadas, opcache.jit=off/jit.on=false/OPcache ativo.
+Saída de verificações (sem mensagens operacionais do Compose):
+PASS php -l: 35 arquivos
+PASS getMethods: cartão, refund, token_billing e eventos
+PASS documento, fallback e cliente: endereço só completo, número/complemento preservados quando presentes
+PASS bandeiras abertas saneadas (30 caracteres/unknown); id, final e validade inválidos rejeitados
+PASS HTTP simulado: Basic Auth, TLS, timeouts, idempotência, POST/DELETE e erros sem corpo
+PASS 009B R1 alerta 8: falha no callback preserva ApiException 401/403 original
+PASS 009A API: GET charge/pedido confere ID; caminho inválido rejeitado; DELETE usa centavos e Idempotency-Key
+PASS pedido em 1x, centavos, descritor, metadata e idempotência; PHP 8.3.36
+PASS 007 R1 descritor: vazio/espaços omitidos; zero preservado; limite de 13 caracteres inclusive com acentos
+PASS 007 payload: token novo sem CVV aberto, salvo exige CVV válido, somente BRL, UF/CEP/país inválidos rejeitados
+PASS 007 recusas: validade, limite, CVV, bloqueio, segurança, modalidade, indisponibilidade e fallback; nunca ecoa texto remoto
+PASS 008 payload: cartão salvo sem CVV, endereço opcional, portal preservado e 401/403 genéricos
+PASS /api/v1/statics: gateway 9001 visível, três credenciais e capacidades
+PASS critério 7: exceção administrativa nativa aceita pelos CTOs; secretKey não impresso nem persistido pela suíte
+PASS config:cache preserva pagarme.api_base_url; fluxo usa somente o stub
+PASS migração aplicada, reexecutada duas vezes, cache invalidado e credenciais preservadas
+PASS trava Redis por fatura: exclusão, liberação após erro e isolamento de empresa
+PASS 008 rodada 3 trava: reentrância pelo dono, isolamento entre Fibers, lease perdido bloqueado e liberação só pelo dono externo
+PASS 009A trava: todas as faturas protegidas, IDs repetidos aceitos sem deadlock, liberação conjunta e lista vazia rejeitada
+PASS 009A R1 ciclo da trava: todas as faturas continuam presas após o driver, término libera todas; falha de aquisição libera só as próprias travas
+PASS 009A R1 data contábil: data original evita fábrica timestamp; meia-noite legada, virada de dia, UTC, horário de verão e ausência preservados
+PASS CSRF: GET/HEAD confirm=405, POST sem CSRF rejeitado (302/mensagem nativa) e token só na query ignorado; zero chamadas ao stub/tokens criados
+PASS cadastro pelo portal: script oficial, somente token ao backend; card_id/customer_id/meta e exibição
+PASS segundo cartão reutiliza customer_id e se torna o único padrão
+PASS remoção pelo portal: DELETE no stub e registro local removido
+PASS falha de DELETE remoto: remoção local preservada e log seguro
+PASS sem CPF/CNPJ: formulário bloqueado e POST direto sem chamada ao stub
+PASS CNPJ alternativo, recusa 412, customer_id persistido e reutilizado na nova tentativa
+PASS Visa, Elo e Amex: bandeiras persistidas e devolvidas na API usada pelo painel
+PASS idempotência do cliente: payload igual mantém chave após 422; cadastro corrigido muda chave; bandeira nova aceita
+PASS erro de tokenização/script indisponível: nenhuma chamada de cadastro ao backend
+PASS 007 C8: origin_charge_id conferido no banco; recadastro preserva origem; transformer nativo mantém sua lista de campos
+PASS 007 C1/C8: cartão novo tokenizado, pedido 1x/12345 centavos/chave=PaymentHash, charge como referência, fatura paga e origem no meta
+PASS 007 C7: CVV ausente das sessões/cache Redis, inclusive após rejeição CSRF
+PASS 007 C2: salvo sem CVV bloqueado no navegador e servidor; CVV inválido rejeitado; com CVV usa card_id e paga
+PASS 007 R1 cartão ausente/incompleto: Payment COMPLETED, fatura paga, tentativa recorded, cartões preservados e log somente operação/status
+PASS 007 R1 cliente recusado: mensagem segura, zero pedidos/tentativa incerta; mesmo hash permite corrigir e pagar
+PASS 007 R1 token malformado: mensagem segura, zero pedidos/tentativa incerta; mesmo hash permite corrigir e pagar
+PASS 007 C3: recusa traduzida por código; fatura aberta, zero pagamentos e sem texto interno
+PASS 007 C4: processing e pending geram Payment PENDING com charge; baixa nativa do saldo confirmada (D2)
+PASS 007 C5: cartão de outro cliente/gateway, gateway trocado, valor e moeda adulterados; zero chamadas ao stub
+PASS 007 C6: dois POST concorrentes, uma chamada de pedido, uma cobrança e um Payment
+PASS 007 D3: duas tentativas concorrentes com hashes diferentes reconferem saldo sob a mesma trava; uma cobrança
+PASS 007 endereço: cadastro incompleto bloqueia formulário; UF/CEP/cidade inválidos bloqueiam POST, zero chamadas
+PASS 007 D4: charge de 10000 em pedido de 12345 gera Payment de 100,00 e saldo de 23,45
+PASS 008 R2 regressão portal: duas intenções de R$ 30 para a mesma fatura de R$ 100; segunda invalidada e saldo preservado em R$ 70
+PASS 007 opção de salvar: always, optin, optout e off respeitados; off ignora store_card adulterado
+PASS 008 R5 regressão portal/taxa: captura igual a amount_with_fee aceita; um centavo acima bloqueia sem Payment nem aplicação de taxa
+PASS 007 D4/taxa: pedido 12545 inclui taxa de 200; captura de 100 gera Payment/aplicação de 1,00 e saldo 124,45
+PASS 007 HTTP 422: recusa segura sem pagamento; novo checkout pode corrigir e tentar novamente
+PASS 008 R4 regressão portal: HTTP 401/403 informa indisponibilidade do serviço sem culpar cartão/cadastro
+PASS 007 D3: HTTP 503 persiste tentativa incerta; novo PaymentHash da mesma fatura não chama o stub
+PASS 009B agendamento: schedule:list registra pagarme:reconcile a cada hora
+PASS 009B C8: uncertain, órfã >30 min recuperam um Payment; replay sem POST ou dinheiro duplicado
+PASS 009B C8 órfã recente: não consulta nem libera antes de 30 min; depois recupera
+PASS 009B C8 não encontrada: >30 min libera nova tentativa de portal; recente permanece bloqueada
+PASS 009B R1 relógio: hash de 40 min e tentativa de 1 min bloqueiam; após 30 min da tentativa libera; sem started_at permanece bloqueada (incerta/órfã)
+PASS 009B R1 portal real: started_at nasce no POST após checkout envelhecido; consulta vazia não libera a tentativa recente
+PASS 009B C11 lista ambígua: referência também ambígua bloqueia, alerta/e-mail único; consulta posterior resolve
+PASS 009B ausência inconclusiva: 404 de charge conhecida mantém bloqueio
+PASS 009B R1 C11 paginação: uma consulta por referência própria, bloqueio e resolução manual validada por charge; sem busca legada
+PASS 009B R1 CLI manual: referência ambígua resolve com charge validada; valor/moeda/metadata/cliente/charge alheia rejeitados; replay sem duplicação
+PASS 009B R2 motivo inconclusivo: nova contradição na mesma tentativa gera segundo alerta/e-mail; replay silencioso
+PASS 009B R1 failed padrão: paid_amount ausente ou zero termina declined/remote_released; resposta contraditória alerta uma vez e bloqueia sem exceção
+PASS 009B PENDING sem webhook: em análise não alerta; pagamento aprovado conclui; uncertain remoto pendente vira um PENDING
+PASS 009B alerta 3/reversão: HTTP 503 com rollback integral, falha repetida no CLI alerta uma vez; CLI reprocessa e reabre fatura; resolver restaurado; fábrica numérica registrada como diagnóstico
+PASS 009B intenções: confirmada parcial alerta; parada faz GET, só libera remoto zero; estorno parcial permanece bloqueado; recente não alerta
+PASS 009B R1 intenção concluída: limpeza após contabilização integral; próxima rodada não seleciona nem faz GET
+PASS 009B R2 conciliação concluída: intenção ainda false, remoto e contabilidade integrais encerram com um GET; segunda rodada sem alerta, GET ou dinheiro repetido
+PASS 009B R3 excedente confirmed=false: alvo/local R$ 10, remoto R$ 15; falha após gravação nativa preserva intenção e contabilidade; próxima rodada aplica R$ 5, encerra e replay não duplica nem consulta
+PASS 009B R3 excedente confirmed=true: alvo/local R$ 10, remoto R$ 15; falha após gravação nativa preserva intenção e contabilidade; próxima rodada aplica R$ 5, encerra e replay não duplica nem consulta
+PASS 009B R3 intenção travada: remoto = alvo R$ 10 e local zero mantém intenção; cada alerta sai uma vez, replay e GET horário não contabilizam
+PASS 009B R3 intenção idêntica: mesmos before/alvo/chave, created_at distinto após encerramento com remoto zero; novo refund_stalled e replay silencioso
+PASS 009B R2 episódios refund_incomplete: segunda intenção no mesmo Payment gera segundo log/e-mail; replay não repete
+PASS 009B R2 episódios refund_stalled: segunda intenção no mesmo Payment gera segundo log/e-mail; replay não repete
+PASS 009B R2 episódios refund_remote_detected: segunda intenção no mesmo Payment gera segundo log/e-mail; replay não repete
+PASS 009B R2 episódios reconcile_inconclusive: duas intenções no mesmo Payment com o mesmo motivo alertam separadamente; replay silencioso
+PASS 009B R3 motivo com intenção aberta: processing e pending na mesma intenção geram alertas distintos; replay de cada motivo silencioso e sem dinheiro aplicado
+PASS 009B R2 episódios deleted_payment_remote_active: paga e cancelada parcialmente geram dois alertas/e-mails no mesmo Payment; replay silencioso e bloqueio preservado
+PASS 009B exclusão local/CLI: charge paga continua bloqueada; GET de cancelamento integral libera, sem ressuscitar Payment
+PASS 009B C9 recurring_auto_bill_disabled: log 9001 e MAIL_MAILER=log ao administrador; deduplicação persistente em outro processo
+PASS 009B C9 auto_bill_exhausted: log 9001 e MAIL_MAILER=log ao administrador; deduplicação persistente em outro processo
+PASS 009B C9 auto_bill_small_balance: log 9001 e MAIL_MAILER=log ao administrador; deduplicação persistente em outro processo
+PASS 009B R1 alerta 1: reativação e novo esgotamento real do AutoBill geram nova situação; automático grava started_at no POST e mantém ausência de CVV
+PASS 009B R2 alerta 2: reativação e nova tentativa real do AutoBill renovam o alerta de esgotamento; dois logs/e-mails e replay silencioso
+PASS 009B C9 negativos: fatura avulsa desligada, duas tentativas e R$ 1 não alertam; centavos com auto-bill desligado não alertam
+PASS 009B C10 alertas 4/7: valor excedente e moeda divergente sem Payment; log/e-mail uma vez; captura exata sem alerta
+PASS 009B R1 alerta 5 por evento: parcial seguido de chargeback na mesma fatura gera dois logs/dois e-mails; replay não repete dinheiro ou envio
+PASS 009B C10 alerta 8: 401/403 uma vez por empresa/hora, renova na hora seguinte; 400 não alerta
+PASS 009B R1 e-mail fora da trava: MessageSending adquire a trava da fatura; entrega: falha do mailer mantém destinatário pendente; próxima conciliação envia sem duplicar log ou e-mail
+PASS 009B alertas herdados: unmatched_order, ambiguous_order e incompatible_attempt/balance com e-mail e deduplicação após replay HTTP
+PASS 009B sobreposição: trava global impede segunda conciliação inclusive por CLI
+PASS 009B R1 SIGKILL real: scheduler e worker mortos durante gravação; travas órfãs TTL=2998/2999/119s (<1h), CLI bloqueado antes de expirar; TTL acelerado no teste, próxima rodada executa e replay mantém um Payment/zero POST
+PASS 009B destinatários: proprietário e administrador ativos recebem uma vez; membro comum e vínculo excluído não recebem
+PASS 009B concorrência: conciliação × job do cron AutoBill × webhook × portal sob trava da fatura, um Payment e R$ 123,45 uma vez
+PASS 009A C1: status/valor/moeda forjados não alteram PENDING; desconhecido e ID inválido sem API; GET 503 sem efeito e 404 ignorado; resposta sem corpo refletido
+PASS 009A eventos: os 15 nomes oficiais registrados consultam a charge; nenhum nome substitui o estado remoto, inclusive antifraude e os dois chargebacks
+PASS 009A C3: aprovação conclui PENDING uma vez; reprovação/falha/cancelamento excluem pelo serviço nativo, marcam FAILED, reabrem a fatura, desligam auto-bill e gravam um log 9001
+PASS 009A C2/C7: captura após desconexão sem Payment recuperada pela metadata; webhooks concorrentes e replay produzem um Payment, saldo zero e nenhum novo POST de cobrança
+PASS 009A C7: valor menor/maior e moeda divergente não aplicam e geram alerta 4; tentativa incompatível e cliente remoto diferente também bloqueiam
+PASS 009A C4/C6: painel estorna parcial e restante total por DELETE; webhook do mesmo estorno não altera valor, saldo ou contador e não gera alerta externo
+PASS 009A C4 erro: HTTP 422/503 e resposta sem confirmação respondem 422 com mensagem segura no campo invoices do React; pagamento e fatura permanecem sem estorno
+PASS 009A C5: timeout real de 20 s consulta GET; só confirma com canceled_amount correto; sem confirmação não aplica e repetição usa a mesma Idempotency-Key
+PASS 009A C6: estorno externo parcial/total e ambos os eventos de chargeback refletem apenas o delta via refundPayment/via_webhook e geram alerta 5 sem duplicação
+PASS 009A concorrência: webhook e outro estorno bloqueados entre confirmação remota e gravação nativa; depois da gravação, replay sem dupla contagem
+PASS 009A estorno incerto: devolução externa intermediária não autoriza nova chave para o mesmo total; nenhuma segunda chamada DELETE e aplicação apenas do delta confirmado
+PASS 009B R2 intenção tardia: webhook confirma R$ 10 e encerra intenção; duas conciliações após 30 min sem pendência, alerta, GET ou reaplicação financeira
+PASS 009A R1 alerta 5: intenção do painel confirmada só por webhook não é externa; delta além do alvo gera alerta
+PASS 009B R3 webhook excedente: intenção aberta, alvo/local R$ 10 e remoto R$ 15; HTTP 503 preserva intenção e contabilidade; reentrega aplica só R$ 5, encerra após contabilizar e alerta 5 uma vez
+PASS 009A R1 concorrência painel × painel: Payments 50+50; pausa após retorno do driver; estornos 10+20, saldo 30, pago 70, cliente e aplicações consistentes
+PASS 009A R1 concorrência painel × webhook: Payments 50+50; pausa após retorno do driver; estornos 10+20, saldo 30, pago 70, cliente e aplicações consistentes
+PASS 009A R1 React/Playwright: tela real de reembolso, recusa no stub, erro visível 422, sem reload/logout, token preservado e consulta autenticada 200
+PASS 009A R1 PENDING HTTP sem evento prévio: ArgumentCountError injetado após exclusão nativa reverte tudo e responde 503; zero avisos antes do commit; reentrega conclui e replay não repete
+PASS 009A R1 PENDING HTTP com evento prévio: ArgumentCountError injetado após exclusão nativa reverte tudo e responde 503; zero avisos antes do commit; reentrega conclui e replay não repete
+PASS 008 pré-condições: créditos e pagamentos não aplicados desligados; flag de recorrência false; dois cartões, um padrão
+PASS 008 C1: SendRecurring emite Enviada; AutoBillCron → AutoBill cobra no cartão padrão sem CVV; paga; segundo cron não cobra
+PASS 008 C2: POST /api/v1/invoices/bulk action=auto_bill; Payment COMPLETED, fatura paga e log 9001, sem CVV
+PASS 008 C3: dois processos Docker simultâneos executam AutoBill real; uma chamada, um Payment; perdedor registra log sem hash nem tentativa consumida
+PASS 008 rodada 3 job perdedor e serviço direto: trava ocupada retorna sem exceção, PaymentHash, aviso ou API; auto_bill_tries permanece zero e há log
+PASS 008 rodada 3 50/100: dois jobs concorrentes, uma cobrança de R$ 50, saldo R$ 50 e apenas um hash
+PASS 008 C3 recusa concorrente: trava sem espera impede que o perdedor tente novamente após a recusa rápida do vencedor
+PASS 008 R2 parcial desatualizada: dois jobs preparam R$ 30 em fatura de R$ 100; ambas as ordens de execução cobram só uma parcial; intenção nova pode cobrar R$ 70
+PASS 008 rodada 3 hash tardio 30/100: job suspenso antes do INSERT mantém a trava; concorrente não calcula nem incrementa; retomada cobra uma vez
+PASS 008 rodada 3 hash tardio 50/100: job suspenso antes do INSERT mantém a trava; concorrente não calcula nem incrementa; retomada cobra uma vez
+PASS 008 rodada 3 cobrança legítima: após o job terminar, nova intenção calcula o saldo de R$ 70 ou R$ 50; integral e recorrente preservadas em C1/C2
+PASS 008 rodada 4 AutoBill 30/100 × portal nas duas ordens: um POST, um Payment, saldo correto; perdedor automático sem hash nem incremento de auto_bill_tries e com log
+PASS 008 rodada 4 TriggeredActions 30/100 × portal nas duas ordens: um POST, um Payment, saldo correto; perdedor automático sem hash nem incremento de auto_bill_tries e com log
+PASS 008 rodada 4 PaymentSchedule 30/100 × portal nas duas ordens: um POST, um Payment, saldo correto; perdedor automático sem hash nem incremento de auto_bill_tries e com log
+PASS 008 rodada 4 AutoBill 50/100 × portal nas duas ordens: um POST, um Payment, saldo correto; perdedor automático sem hash nem incremento de auto_bill_tries e com log
+PASS 008 rodada 4 TriggeredActions 50/100 × portal nas duas ordens: um POST, um Payment, saldo correto; perdedor automático sem hash nem incremento de auto_bill_tries e com log
+PASS 008 rodada 4 PaymentSchedule 50/100 × portal nas duas ordens: um POST, um Payment, saldo correto; perdedor automático sem hash nem incremento de auto_bill_tries e com log
+PASS 008 rodada 4 intenção tardia portal 30/100: InstantPayment calcula, AutoBill paga, hash é INSERTado depois com relógio real; processamento pede reabertura sem API
+PASS 008 rodada 4 intenção tardia portal 50/100: InstantPayment calcula, AutoBill paga, hash é INSERTado depois com relógio real; processamento pede reabertura sem API
+PASS 008 rodada 3 exclusão job × portal (automático primeiro): mesma trava, uma cobrança de R$ 50 e saldo R$ 50, sem deadlock
+PASS 008 rodada 3 exclusão job × portal (portal primeiro): mesma trava, uma cobrança de R$ 50 e saldo R$ 50, sem deadlock
+PASS 008 rodada 3 automático → portal: checkout aberto antes da parcial bloqueado por invalidação; zero chamadas
+PASS 008 rodada 3 automático → portal: checkout aberto antes da parcial bloqueado por data anterior ao último pagamento, sem marca de invalidação; zero chamadas
+PASS 008 rodada 3 automático → portal: parcial processing/pending já recorded bloqueia novo checkout do saldo, sem API
+PASS 008/009B portal: pagamento/vínculo excluído continua bloqueado; GET confirma falha remota antes de uma nova cobrança do saldo
+PASS 008 rodada 4 janela fixa: pagamento exatamente 120 s antes do hash bloqueia o checkout sem API; PENDING/incerto e exclusões preservados
+PASS 008 rodada 3 precisão temporal: hash anterior ao Payment, inclusive no mesmo segundo, bloqueia sem API; intenção posterior à janela de 120 s pode cobrar R$ 70
+PASS 008 rodada 3 portal → automático: parcial PENDING do portal bloqueia o job, sem chamada ao stub
+PASS 008 rodada 3 tentativa incerta (automático): novo checkout bloqueado sem Payment nem chamada à API
+PASS 008 rodada 3 tentativa incerta (portal): novo checkout bloqueado sem Payment nem chamada à API
+PASS 008 transporte disconnect=1: uma repetição com mesma Idempotency-Key; uma captura e um Payment
+PASS 008 transporte timeout=true: uma repetição com mesma Idempotency-Key; uma captura e um Payment
+PASS 008 C4 bloqueio: duas falhas de rede deixam tentativa incerta sem Payment; próximo cron consulta e não faz novo POST
+PASS 008 C4 resolução: GET por código/cliente + metadata do hash encontra captura anterior; registra Payment sem novo pedido
+PASS 008 R1 repetição: desconexão + HTTP 302/400/401/403/404/412/422/429/500/503 mantém uncertain sem Payment/aviso; próximo cron faz só GET e recupera captura
+PASS 008 R1 recusa definitiva: após desconexão, charge failed em resposta 2xx permite declined e aviso
+PASS 008 C4 análise: consulta resolve tentativa incerta em Payment PENDING; nenhum novo POST, inclusive no cron seguinte
+PASS 008 timeout repetido: dois prazos HTTP de 20 s esgotados, mesma chave, tentativa incerta e nenhum Payment
+PASS 008 worker interrompido: tentativa in_progress sem resultado também bloqueia; consulta vazia não autoriza nova cobrança
+PASS 008 C5: recusa mantém fatura Enviada/aberta; motivo seguro, sendFailureMail executado, log 9001 e tentativa consumida
+PASS 008 rodada 2 replay: hash recusado executado mais duas vezes mantém contador 1; attempt_consumed true só na primeira falha, sem nova chamada ao stub
+PASS 008 D5: três recusas desligam auto-bill pelo core; nenhum Payment
+PASS 008 C6: processing e pending criam Payment PENDING; saldo zero e contador zerado; cron seguinte não cobra
+PASS 008 R3 parcial em análise: processing/pending de R$ 30 deixa R$ 70; vencimento atingido e cron bloqueado sem chamada à API
+PASS 008/009B PENDING excluído (admin): exclusão mantém bloqueio; GET confirma falha remota, depois cron cobra uma vez
+PASS 008/009B PENDING excluído (payment): exclusão mantém bloqueio; GET confirma falha remota, depois cron cobra uma vez
+PASS 008/009B PENDING excluído (pivot): exclusão mantém bloqueio; GET confirma falha remota, depois cron cobra uma vez
+PASS 008 endereço: ausente ou inválido é omitido; cobrança concluída e aviso no log; endereço válido enviado
+PASS 008 D6: flag ligada usa recurrence_cycle=subsequent e origem do meta; desligada omite ambos
+PASS 008 emissão: SendRecurring com auto_bill_date=on_send_date cobra e paga antes do vencimento, sem CVV
+PASS 008 valor capturado: pedido 12345 com paid_amount=10000 gera Payment de 100,00 e saldo de 23,45
+PASS 008 R4 401/403: serviço indisponível, status só no log; zero Payment, retentativa ou aviso ao cliente, inclusive replay do hash
+PASS 008 R5 captura excedente: um centavo acima de amount_with_fee mantém uncertain, log e saldo intacto; consulta também rejeita sem Payment
+PASS 008 R6 fatura paga/saldo alterado: mensagem própria, sem chamada remota; replay sem tentativa do core não marca consumo
+PASS 008 R7 consumo: sucesso, recuperação, endereço omitido e transporte não marcam tentativa consumida; saída de falha real marca
+PASS 008 D6 sem origem: flag ligada bloqueia antes da API; não inventa referência
+PASS 009B R1 auditoria: SHA-256 coincidente não é CVV; JSON, formulário e texto com CVV continuam detectados
+PASS chave primária composta na 000006; duas reexecuções preservam clientes existentes
+PASS busca em todas as tabelas e logs: PAN=0, CVV=0, segredo em texto=0, corpo bruto de webhook=0; credencial criptografada
+PASS logs de falha tipo 9001 e referência remota persistente
+PASS busca em logs dos containers e respostas do portal: PAN=0, CVV=0, segredo=0
+PASS integração real local; 14 tokenizações interceptadas, zero chamadas à API externa
+PASS FPM aquecido pela suíte 006–009: 20 requisições/200000 chamadas; falhas=0; processos=3
+{"php": "8.5.12", "carbon": "3.14.2", "arch": "aarch64", "sapi": "fpm-fcgi", "pid": 2768, "opcache.jit": "off", "jit": {"enabled": true, "on": false, "kind": 0, "opt_level": 0, "opt_flags": 0, "buffer_size": 67108848, "buffer_free": 67104964}, "opcache.enabled": true, "factories": {"createFromTimestampUTC": {"calls": 5000, "failures": 0, "error": null}, "createFromTimestamp": {"calls": 5000, "failures": 0, "error": null}}, "resolved": "2026-11-28"}
+PASS limpeza: containers e volumes exclusivos da story removidos
+
+CICLOS ARM64 / CUSTO DO JIT (R2)
+Comando: python3 tests/Pagarme/image_check.py arm64 --benchmark; exit 0.
+Mesma imagem e banco local (1 fatura/1 pagamento); baseline e sonda com o padrão off.
+Benchmark só depois dos ciclos, com command php-fpm -F: sem scheduler/workers.
+Suíte de negócio, ciclo amd64 e demais validações já encerrados durante as medidas.
+Ordem off/tracing/tracing/off; reinício FPM por rodada, preservando OPcache e confirmando
+opcache.jit/jit.on em HTTP. Override só no container descartável, nunca na imagem.
+Por endpoint/rodada: 15 GETs de aquecimento + 30 medidos, 60 por endpoint/modo (360
+medidas no total). Todos HTTP 200. Latência = relógio monotônico cliente, inclui
+loopback, transferência e decode JSON. CPU = delta usage_usec do cgroup do app / N,
+sem MySQL/nginx/cliente; inclui pequena instrumentação docker exec e healthchecks.
+Média/mediana/p95; p95 pelo posto 57 de 60. Sem extrapolar para produção, carga alta,
+POSTs de cobrança ou cálculo intensivo. Não é ensaio estatístico de capacidade.
+PASS arm64: volume existente criado pela imagem oficial, fatura 100/pagamento 25/saldo 75
+PASS arm64 C2 existente: healthy, migração e lista HTTP sem limpeza manual de cache
+PASS arm64 C3: reinício preserva gateway, fatura, pagamento e valores
+PASS arm64 reversão pausada: somente FPM, sem scheduler/workers
+PASS arm64 C4: oficial saudável, fatura/pagamento vinculado à Pagar.me acessíveis por API e preservados; driver 9001 ausente/sem métodos
+PASS arm64 runbook: reset recusa seleção vazia, zera tentativas e preserva auto_bill_enabled=false/true, saldo/pagamento
+PASS arm64 C2 novo: banco vazio migrado/semeado, conta e gateway HTTP disponíveis automaticamente
+PASS arm64 C3 novo: segundo boot preserva dados e visibilidade
+PASS config:cache preserva pagarme.api_base_url; fluxo usa somente o stub
+PASS migração aplicada, reexecutada duas vezes, cache invalidado e credenciais preservadas
+PASS trava Redis por fatura: exclusão, liberação após erro e isolamento de empresa
+PASS 008 rodada 3 trava: reentrância pelo dono, isolamento entre Fibers, lease perdido bloqueado e liberação só pelo dono externo
+PASS 009A trava: todas as faturas protegidas, IDs repetidos aceitos sem deadlock, liberação conjunta e lista vazia rejeitada
+PASS 009A R1 ciclo da trava: todas as faturas continuam presas após o driver, término libera todas; falha de aquisição libera só as próprias travas
+PASS 009A R1 data contábil: data original evita fábrica timestamp; meia-noite legada, virada de dia, UTC, horário de verão e ausência preservados
+PASS arm64: ressalva 009A R1 data contábil executada na imagem
+PASS arm64 Carbon HTTP: 20 requisições/200000 chamadas; processos=2; falhas=0
+{"php": "8.5.12", "carbon": "3.14.2", "arch": "aarch64", "sapi": "fpm-fcgi", "pid": 2667, "opcache.jit": "off", "jit": {"enabled": true, "on": false, "kind": 0, "opt_level": 0, "opt_flags": 0, "buffer_size": 67108848, "buffer_free": 67104964}, "opcache.enabled": true, "factories": {"createFromTimestampUTC": {"calls": 5000, "failures": 0, "error": null}, "createFromTimestamp": {"calls": 5000, "failures": 0, "error": null}}, "resolved": "2026-11-28"}
+BENCH rodada off statics: n=30 média_ms=33.463 cpu_ms_req=27.292
+BENCH rodada off invoices?per_page=100: n=30 média_ms=18.020 cpu_ms_req=14.185
+BENCH rodada off payments?per_page=100: n=30 média_ms=17.150 cpu_ms_req=13.602
+BENCH rodada tracing statics: n=30 média_ms=30.677 cpu_ms_req=24.133
+BENCH rodada tracing invoices?per_page=100: n=30 média_ms=16.643 cpu_ms_req=12.708
+BENCH rodada tracing payments?per_page=100: n=30 média_ms=15.784 cpu_ms_req=12.158
+BENCH rodada tracing statics: n=30 média_ms=31.920 cpu_ms_req=26.008
+BENCH rodada tracing invoices?per_page=100: n=30 média_ms=16.605 cpu_ms_req=12.772
+BENCH rodada tracing payments?per_page=100: n=30 média_ms=16.281 cpu_ms_req=12.580
+BENCH rodada off statics: n=30 média_ms=33.671 cpu_ms_req=27.398
+BENCH rodada off invoices?per_page=100: n=30 média_ms=17.578 cpu_ms_req=13.685
+BENCH rodada off payments?per_page=100: n=30 média_ms=17.429 cpu_ms_req=13.757
+BENCH total off statics: n=60 média_ms=33.567 mediana_ms=33.196 p95_ms=35.702 cpu_ms_req=27.345
+BENCH total off invoices?per_page=100: n=60 média_ms=17.799 mediana_ms=17.748 p95_ms=19.344 cpu_ms_req=13.935
+BENCH total off payments?per_page=100: n=60 média_ms=17.289 mediana_ms=17.241 p95_ms=19.047 cpu_ms_req=13.679
+BENCH total tracing statics: n=60 média_ms=31.298 mediana_ms=31.041 p95_ms=34.593 cpu_ms_req=25.070
+BENCH total tracing invoices?per_page=100: n=60 média_ms=16.624 mediana_ms=16.345 p95_ms=18.489 cpu_ms_req=12.740
+BENCH total tracing payments?per_page=100: n=60 média_ms=16.032 mediana_ms=16.039 p95_ms=17.729 cpu_ms_req=12.369
+PASS arm64: limpeza exclusiva do projeto 010
+
+statics: off vs tracing: latência +2.269 ms (+7.25%); CPU +9.07%
+invoices?per_page=100: off vs tracing: latência +1.175 ms (+7.07%); CPU +9.38%
+payments?per_page=100: off vs tracing: latência +1.257 ms (+7.84%); CPU +10.59%
+Custo mensurável nesta amostra, aproximadamente 7–8% de latência e 9–11% de CPU.
+Os valores absolutos não autorizam classificar o custo de produção como desprezível.
+A opção off é a configuração definitiva de estabilidade solicitada pelos dois CTOs.
+
+VALIDAÇÃO FINAL / LIMITES
+Driver/core/configuração de negócio sem diff; Python parse e git diff --check aprovados.
+Gitleaks final e integridade do pacote conferidos antes do commit local.
+Containers e volumes exclusivos dos testes removidos; nenhum serviço externo acessado.
+Ainda pendentes: revisão CTOs, aceite explícito do proprietário sobre herança da base,
+arquitetura real/logs e homologação nativa da imagem exata (incluindo suíte completa
+amd64 se aplicável), release/SHA público/digest, backup/APP_KEY, BuildKit/!reset,
+chaves/webhook/011 e entrega real de e-mail. Não testados produção nem API real.
+Commit local desta rodada contém scripts/testes e esta evidência; hash final registrado
+na story e no relatório da entrega, com trailer Co-Authored-By: GPT-6-Astra via Codex.

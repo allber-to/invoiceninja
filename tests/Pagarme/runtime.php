@@ -7,7 +7,7 @@ $factories = [];
 foreach (['createFromTimestampUTC', 'createFromTimestamp'] as $factory) {
     $failed = 0;
     $errorClass = null;
-    for ($i = 0; $i < 500; $i++) {
+    for ($i = 0; $i < 5000; $i++) {
         try {
             $date = Carbon\CarbonImmutable::$factory(1795881600)->format('Y-m-d');
             if ($date !== '2026-11-28') {
@@ -18,7 +18,7 @@ foreach (['createFromTimestampUTC', 'createFromTimestamp'] as $factory) {
             $errorClass = get_class($error);
         }
     }
-    $factories[$factory] = ['calls' => 500, 'failures' => $failed, 'error' => $errorClass];
+    $factories[$factory] = ['calls' => 5000, 'failures' => $failed, 'error' => $errorClass];
 }
 $restore = App\PaymentDrivers\Pagarme\ApplicationDateResolver::install();
 $pivot = new App\Models\Paymentable();
@@ -30,6 +30,7 @@ echo json_encode([
     'php' => PHP_VERSION, 'carbon' => Composer\InstalledVersions::getPrettyVersion('nesbot/carbon'),
     'arch' => php_uname('m'), 'sapi' => PHP_SAPI, 'pid' => getmypid(),
     'opcache.jit' => ini_get('opcache.jit'), 'jit' => opcache_get_status(false)['jit'] ?? null,
+    'opcache.enabled' => opcache_get_status(false)['opcache_enabled'] ?? false,
     'factories' => $factories,
     'resolved' => $resolved,
 ], JSON_THROW_ON_ERROR);

@@ -53,7 +53,8 @@ with tempfile.TemporaryDirectory(prefix='010-verify-') as directory:
     unlocked = '    public function autoBill() { $this->invoice->refresh(); (new AutoBillInvoice($this->invoice, $this->invoice->company->db))->run(); return $this; }\n'
     run('trava removida, original em comentário', invoice, source[:start] + unlocked.replace('{ ', '{ /*' + old_method + '*/ ', 1) + source[end:], 'autoBill trava')
     resolver = 'app/Services/Payment/PaymentApplicationDateResolver.php'
-    run('assinatura do resolvedor alterada', resolver, (ROOT / resolver).read_text().replace('mixed $created_at', 'string $created_at'), 'resolveTimestamp compatível')
+    run('assinatura resolve alterada', resolver, (ROOT / resolver).read_text().replace('?Paymentable $paymentable', 'Paymentable $paymentable'), 'PaymentApplicationDateResolver::resolve compatível')
+    run('assinatura resolveTimestamp alterada', resolver, (ROOT / resolver).read_text().replace('mixed $created_at', 'string $created_at'), 'resolveTimestamp compatível')
     run('arquivo do driver ausente', 'app/PaymentDrivers/PagarmePaymentDriver.php', None, 'driver Pagar.me carregável')
     command = 'app/Console/Commands/PagarmeEnsureGateway.php'
     run('ensure-gateway não registrado', command, (ROOT / command).read_text().replace("'pagarme:ensure-gateway'", "'pagarme:unregistered'"), 'pagarme:ensure-gateway registrado')

@@ -40,10 +40,12 @@ for arch in ('arm64', 'amd64'):
                     probe = json.load(response)
                 assert probe['sapi'] == 'fpm-fcgi' and probe['resolved'] == '2026-11-28'
                 assert probe['arch'] == ('aarch64' if arch == 'arm64' else 'x86_64')
-                assert probe['opcache.jit'] == 'tracing' and probe['jit']['on']
+                assert probe['opcache.jit'] == 'off' and probe['jit']['on'] is False
+                assert probe['opcache.enabled'] is True
                 probes.append(probe)
             failures = sum(factory['failures'] for probe in probes for factory in probe['factories'].values())
-            print(f'PASS {arch} FPM HTTP isolado: 20 requisições, 20000 chamadas, falhas={failures}', flush=True)
+            assert failures == 0, f'Fábricas do Carbon: {failures} falhas'
+            print(f'PASS {arch} FPM HTTP isolado: 20 requisições, 200000 chamadas, falhas={failures}', flush=True)
             print(json.dumps(probes[-1]), flush=True)
         finally:
             subprocess.run(DOCKER + ['rm', '-f', '-v', proxy, name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

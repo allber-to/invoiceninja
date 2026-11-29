@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -18,8 +19,10 @@ OFFICIAL = 'invoiceninja/invoiceninja-debian@sha256:05efd0913eb0d72d0246ec96d6cb
 DOCKER = ['docker']
 arch = sys.argv[1]
 assert arch in ('arm64', 'amd64')
+assert set(sys.argv[2:]) <= {'--runtime-only', '--benchmark'}
 runtime_only = '--runtime-only' in sys.argv[2:]
-jit_off = '--jit-off' in sys.argv[2:]
+benchmark = '--benchmark' in sys.argv[2:]
+assert not benchmark or (arch == 'arm64' and not runtime_only)
 image = f'allberto-backend:010-{arch}'
 project = f'allberto-image-010-{arch}'
 port = 8017 if arch == 'arm64' else 8018
@@ -52,9 +55,6 @@ with tempfile.TemporaryDirectory(prefix='allberto-010-') as directory:
                         '-f', str(DOCS / 'local-backend/compose.yml'), '-f', str(override)]
     token = None
 
-    jit_config = temp / 'jit.ini'
-    jit_config.write_text('opcache.jit="off"\n')
-
     def select(selected, paused=False):
         override.write_text(f'''services:
   app:
@@ -68,8 +68,6 @@ with tempfile.TemporaryDirectory(prefix='allberto-010-') as directory:
         content = override.read_text()
         if paused:
             content = content.replace('    platform:', '    command: ["php-fpm", "-F"]\n    platform:')
-        if jit_off:
-            content = content.replace('    platform:', f'    volumes:\n      - {jit_config}:/usr/local/etc/php/conf.d/zz-010-jit.ini:ro\n    platform:')
         override.write_text(content)
 
     def up():
@@ -153,17 +151,19 @@ with tempfile.TemporaryDirectory(prefix='allberto-010-') as directory:
             print(f'PASS {arch} C4: oficial saudável, fatura/pagamento vinculado à Pagar.me acessíveis por API e preservados; driver 9001 ausente/sem métodos', flush=True)
             select(image, paused=True)
             up()
-            php("App\\Models\\Invoice::query()->update(['auto_bill_tries' => 2, 'auto_bill_enabled' => true]);")
             ids = json.loads(php("echo json_encode(App\\Models\\Invoice::firstOrFail()->only(['id', 'company_id']));"))
             runbook = (DOCS / 'docs/architecture-easypanel.md').read_text()
             reset = runbook.split("docker compose exec -T app php <<'PHP'\n", 1)[1].split('\nPHP', 1)[0]
             rejected = subprocess.run(compose + ['exec', '-T', 'app', 'php'], input=reset, capture_output=True, text=True)
             assert rejected.returncode != 0
             reset = reset.replace('$companyId = 0;', f"$companyId = {ids['company_id']};").replace('$invoiceIds = [];', f"$invoiceIds = [{ids['id']}];")
-            assert 'Faturas restauradas: 1' in run(compose + ['exec', '-T', 'app', 'php'], input=reset)
-            assert php("echo App\\Models\\Invoice::firstOrFail()->auto_bill_tries;") == '0'
+            for enabled in ('false', 'true'):
+                php(f"App\\Models\\Invoice::query()->update(['auto_bill_tries' => 2, 'auto_bill_enabled' => {enabled}]);")
+                assert 'Faturas restauradas: 1' in run(compose + ['exec', '-T', 'app', 'php'], input=reset)
+                assert php("echo App\\Models\\Invoice::firstOrFail()->auto_bill_tries;") == '0'
+                assert php("echo json_encode((bool) App\\Models\\Invoice::firstOrFail()->auto_bill_enabled);") == enabled
             assert snapshot() == before
-            print(f'PASS {arch} runbook: restauração pausada; reset recusa seleção vazia e zera só a fatura revisada, preservando saldo/pagamento', flush=True)
+            print(f'PASS {arch} runbook: reset recusa seleção vazia, zera tentativas e preserva auto_bill_enabled=false/true, saldo/pagamento', flush=True)
             run(compose + ['down', '--volumes', '--remove-orphans'])
         select(image)
         token = None
@@ -192,13 +192,50 @@ with tempfile.TemporaryDirectory(prefix='allberto-010-') as directory:
         for _ in range(20):
             with urllib.request.urlopen(base + '/010-runtime.php', timeout=60) as response:
                 probe = json.load(response)
-            if jit_off:
-                assert probe['opcache.jit'] == 'off' and not probe['jit']['on']
+            assert probe['opcache.jit'] == 'off' and probe['jit']['on'] is False
+            assert probe['opcache.enabled'] is True
             assert probe['sapi'] == 'fpm-fcgi' and probe['resolved'] == '2026-11-28'
             assert probe['arch'] == ('aarch64' if arch == 'arm64' else 'x86_64')
             probes.append(probe)
-        print(f'DIAGNÓSTICO {arch} Carbon HTTP: 20 requisições/20000 chamadas; processos={len(set(p["pid"] for p in probes))}; falhas={sum(f["failures"] for p in probes for f in p["factories"].values())}', flush=True)
+        failures = sum(f['failures'] for p in probes for f in p['factories'].values())
+        assert failures == 0, f'Fábricas do Carbon: {failures} falhas'
+        print(f'PASS {arch} Carbon HTTP: 20 requisições/200000 chamadas; processos={len(set(p["pid"] for p in probes))}; falhas={failures}', flush=True)
         print(json.dumps(probes[-1], ensure_ascii=False), flush=True)
+        if benchmark:
+            # Mesmo banco/imagem; só FPM para excluir scheduler/workers da CPU medida.
+            select(image, paused=True)
+            up()
+            def cpu_usec():
+                return int(dict(line.split() for line in run(compose + ['exec', '-T', 'app', 'cat', '/sys/fs/cgroup/cpu.stat']).splitlines())['usage_usec'])
+            samples = {}
+            for mode in ('off', 'tracing', 'tracing', 'off'):
+                run(compose + ['exec', '-T', 'app', 'sh', '-c', 'cat > /usr/local/etc/php/conf.d/zzz-010-benchmark.ini'], input=f'opcache.jit="{mode}"\n')
+                run(compose + ['restart', 'app'])
+                up()
+                with urllib.request.urlopen(base + '/010-runtime.php', timeout=60) as response:
+                    status = json.load(response)
+                assert status['opcache.jit'] == mode and status['jit']['on'] == (mode == 'tracing')
+                assert status['opcache.enabled'] is True
+                for path in ('statics', 'invoices?per_page=100', 'payments?per_page=100'):
+                    for _ in range(15):
+                        api(path)
+                    elapsed = []
+                    start_cpu = cpu_usec()
+                    for _ in range(30):
+                        start = time.perf_counter()
+                        api(path)
+                        elapsed.append((time.perf_counter() - start) * 1000)
+                    cpu = (cpu_usec() - start_cpu) / 1000
+                    assert cpu > 0 and all(value > 0 for value in elapsed)
+                    sample = samples.setdefault((mode, path), {'ms': [], 'cpu_ms': 0})
+                    sample['ms'].extend(elapsed)
+                    sample['cpu_ms'] += cpu
+                    print(f'BENCH rodada {mode} {path}: n=30 média_ms={statistics.mean(elapsed):.3f} cpu_ms_req={cpu / 30:.3f}', flush=True)
+            for (mode, path), sample in samples.items():
+                elapsed = sample['ms']
+                assert len(elapsed) == 60
+                print(f'BENCH total {mode} {path}: n=60 média_ms={statistics.mean(elapsed):.3f} mediana_ms={statistics.median(elapsed):.3f} p95_ms={sorted(elapsed)[56]:.3f} cpu_ms_req={sample["cpu_ms"] / 60:.3f}', flush=True)
+            run(compose + ['exec', '-T', 'app', 'rm', '/usr/local/etc/php/conf.d/zzz-010-benchmark.ini'])
         run(compose + ['exec', '-T', 'app', 'rm', 'public/010-runtime.php'])
     except Exception:
         try:

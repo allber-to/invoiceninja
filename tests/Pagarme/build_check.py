@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory(prefix='010-build-') as directory:
     endpoint = subprocess.check_output(['docker', 'context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'], text=True).strip()
     env = dict(os.environ, DOCKER_CONFIG=str(config), DOCKER_HOST=endpoint)
     env.pop('DOCKER_CONTEXT', None)
-    for name in ('Dockerfile', 'verify.php', 'entrypoint.sh', 'supervisord', '.dockerignore', 'overlay.tar.gz'):
+    for name in ('Dockerfile', 'verify.php', 'entrypoint.sh', 'supervisord', 'zz-allberto-jit.ini', '.dockerignore', 'overlay.tar.gz'):
         shutil.copy(context / name, temp / name)
     def build(label, arch='arm64', args=(), failure=None):
         result = subprocess.run(['docker', 'build', '--progress=plain', '--platform', 'linux/' + arch, *args, str(temp)], capture_output=True, text=True, env=env)
@@ -40,6 +40,9 @@ with tempfile.TemporaryDirectory(prefix='010-build-') as directory:
     (temp / 'Dockerfile').write_text(original)
     for arch in ('arm64', 'amd64'):
         build('imagem corrigida, pacote local e SHA padrão', arch, ('--build-arg', 'OVERLAY_URL=', '-t', 'allberto-backend:010-' + arch))
+    (temp / 'zz-allberto-jit.ini').write_text('opcache.jit="tracing"\n')
+    build('JIT ativo rejeitado', args=('--build-arg', 'OVERLAY_URL='), failure='FAIL build: RuntimeException: JIT desligado por padrão no CLI')
+    shutil.copy(context / 'zz-allberto-jit.ini', temp / 'zz-allberto-jit.ini')
     (temp / 'overlay.tar.gz').write_bytes((context / 'overlay.tar.gz').read_bytes() + b'changed')
     build('pacote alterado rejeitado pelo SHA padrão', args=('--build-arg', 'OVERLAY_URL='), failure='overlay.tar.gz: FAILED')
     shutil.copy(context / 'overlay.tar.gz', temp / 'overlay.tar.gz')

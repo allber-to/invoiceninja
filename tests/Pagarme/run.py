@@ -7,6 +7,7 @@ from pathlib import Path
 import secrets
 import subprocess
 import tempfile
+import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = Path(os.environ.get('ALLBERTO_DOCS', '/Users/luizgustavoavila/orca/workspaces/allberto/stingaree'))
@@ -101,6 +102,21 @@ with tempfile.TemporaryDirectory(prefix='allberto-006-') as temporary:
                                  env=os.environ | {'VITE_API_URL': env['APP_URL'], 'VITE_IS_HOSTED': 'false'},
                                  stdout=react_log, stderr=subprocess.STDOUT)
         run(['node', str(ROOT / 'tests/Pagarme/browser.mjs')], env=browser_env)
+        if os.environ.get('PAGARME_TEST_IMAGE'):
+            run(DOCKER + ['cp', str(ROOT / 'tests/Pagarme/runtime.php'), f'{app_id}:/var/www/html/public/010-runtime.php'])
+            probes = []
+            for _ in range(20):
+                with urllib.request.urlopen('http://localhost:8016/010-runtime.php', timeout=60) as response:
+                    probe = json.load(response)
+                assert probe['sapi'] == 'fpm-fcgi' and probe['resolved'] == '2026-11-28'
+                assert probe['opcache.jit'] == 'off' and probe['jit']['on'] is False
+                assert probe['opcache.enabled'] is True
+                probes.append(probe)
+            failures = sum(f['failures'] for p in probes for f in p['factories'].values())
+            assert failures == 0, f'Fábricas do Carbon após suíte: {failures} falhas'
+            print(f'PASS FPM aquecido pela suíte 006–009: 20 requisições/200000 chamadas; falhas={failures}; processos={len(set(p["pid"] for p in probes))}', flush=True)
+            print(json.dumps(probes[-1], ensure_ascii=False), flush=True)
+            run(compose + ['exec', '-T', 'app', 'rm', 'public/010-runtime.php'])
         if react.poll() is not None:
             raise RuntimeError('React test server exited unexpectedly')
     finally:

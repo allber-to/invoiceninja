@@ -58,10 +58,6 @@ class Reconcile
                 $driver->alert('refund_incomplete', $payment, $hash);
                 return;
             }
-            if ($payment && ($intent['confirmed'] ?? false)) {
-                $hash->withData('pagarme_refund', null);
-                $intent = [];
-            }
             $stalled = $intent && ! ($intent['confirmed'] ?? false)
                 && Carbon::parse($intent['created_at'] ?? $hash->updated_at)->lt(now()->subMinutes(30));
             if ($intent && ! ($intent['confirmed'] ?? false) && ! $stalled) {
@@ -96,11 +92,14 @@ class Reconcile
                         return;
                     }
                     if (! Refund::clearCompletedIntent($hash, $payment, $total)) {
-                        if ($total !== 0) {
+                        if ($total !== 0 && (! is_int($intent['target'] ?? null) || $intent['target'] <= 0
+                            || $total < $intent['target'] || (int) round($payment->refunded * 100) < $intent['target'])) {
                             $driver->alert('refund_remote_detected', $payment, $hash);
                             return;
                         }
-                        $hash->withData('pagarme_refund', null);
+                        if ($total === 0) {
+                            $hash->withData('pagarme_refund', null);
+                        }
                     }
                 }
                 if (self::detached($hash)) {

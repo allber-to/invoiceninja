@@ -34,8 +34,8 @@ $app->booted(function () {
         }
     });
     Event::listen('eloquent.saved: App\\Models\\Payment', function ($payment) {
-        if ($payment->is_deleted && Cache::pull('009:rollback:' . $payment->id)) {
-            throw new ArgumentCountError('Injected rollback after native deletion');
+        if (($payment->is_deleted || $payment->wasChanged('refunded')) && Cache::pull('009:rollback:' . $payment->id)) {
+            throw new ArgumentCountError('Injected rollback after native deletion or refund');
         }
     });
 });

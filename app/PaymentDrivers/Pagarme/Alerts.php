@@ -29,8 +29,10 @@ class Alerts
             'recurring_auto_bill_disabled', 'auto_bill_exhausted' => $invoice?->id . ':' . PaymentHash::where('fee_invoice_id', $invoice?->id)
                 ->where('data->pagarme_token_billing_started', true)->latest('id')->value('hash'),
             'auto_bill_small_balance' => $invoice?->id,
-            'refund_stalled', 'refund_incomplete', 'refund_remote_detected', 'reconcile_inconclusive', 'deleted_payment_remote_active'
-                => $hash?->hash . ':' . ($hash?->data->pagarme_refund->key ?? $reference),
+            'reconcile_inconclusive' => $hash?->hash . ':' . ($hash?->data->pagarme_refund->key ?? '')
+                . ':' . ($hash?->data->pagarme_refund->created_at ?? '') . ':' . $reference,
+            'refund_stalled', 'refund_incomplete', 'refund_remote_detected', 'deleted_payment_remote_active'
+                => $hash?->hash . ':' . ($hash?->data->pagarme_refund->key ?? $reference) . ':' . ($hash?->data->pagarme_refund->created_at ?? ''),
             default => $reference ?? $hash?->hash ?? $payment?->transaction_reference ?? 'company',
         };
         $key ??= hash('sha256', "{$company->id}:{$operation}:{$scope}");

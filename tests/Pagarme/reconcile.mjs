@@ -198,6 +198,66 @@ export async function reconcileTests({ api, compose, stubControl, brazil, brl, p
   assert.match(result.output, /Nenhuma pendência Pagar.me/);
   console.log('PASS 009B R2 conciliação concluída: intenção ainda false, remoto e contabilidade integrais encerram com um GET; segunda rodada sem alerta, GET ou dinheiro repetido');
 
+  for (const confirmed of [false, true]) {
+    const excess = await create({ record: true });
+    await mutate(excess, { local_refund: 10, intent: { before: 0, target: 1000, confirmed } });
+    await remote(excess, { canceled_amount: 1500 });
+    const initial = await state(excess);
+    before = (await events()).length;
+    result = await run(excess, { fail_refund: true });
+    assert.equal(result.exit, 1); assert.deepEqual(result.intent, initial.intent);
+    for (const field of ['payment', 'balance', 'paid', 'client_balance', 'client_paid', 'applications', 'cash_events']) {
+      assert.deepEqual(result[field], initial[field], field);
+    }
+    checkAlert(result, 'external_refund_or_chargeback', 0); assert.equal(result.mails.length, 0);
+    result = await run(excess);
+    assert.equal(result.exit, 0); assert.equal(result.intent, null); assert.equal(result.payment.refunded, 15);
+    assert.equal(result.balance, 15); assert.equal(result.paid, 108.45);
+    assert.equal(result.client_balance, initial.client_balance + 5); assert.equal(result.client_paid, initial.client_paid - 5);
+    assert.equal(Number(result.applications[0].refunded), 15);
+    assert.equal(result.payment.refund_meta.at(-1).amount, 5);
+    checkAlert(result, 'external_refund_or_chargeback'); assert.equal(result.mails.length, 1);
+    const completed = result;
+    result = await run(excess);
+    assert.match(result.output, /Nenhuma pendência Pagar.me/); assert.equal(result.intent, null); assert.equal(result.mails.length, 0);
+    for (const field of ['payment', 'balance', 'paid', 'client_balance', 'client_paid', 'applications', 'cash_events']) {
+      assert.deepEqual(result[field], completed[field], field);
+    }
+    checkAlert(result, 'external_refund_or_chargeback');
+    assert.equal((await events()).length, before + 2);
+    console.log(`PASS 009B R3 excedente confirmed=${confirmed}: alvo/local R$ 10, remoto R$ 15; falha após gravação nativa preserva intenção e contabilidade; próxima rodada aplica R$ 5, encerra e replay não duplica nem consulta`);
+  }
+
+  const stalledFull = await create({ record: true });
+  await mutate(stalledFull, { intent: { before: 0, target: 1000, confirmed: false } });
+  await remote(stalledFull, { canceled_amount: 1000 });
+  const stalledInitial = await state(stalledFull);
+  before = (await events()).length;
+  result = await run(stalledFull);
+  checkAlert(result, 'refund_stalled'); checkAlert(result, 'refund_remote_detected'); assert.equal(result.mails.length, 2);
+  for (const minutes of [0, 60]) {
+    result = await run(stalledFull, { clock: new Date(Date.now() + minutes * 60000).toISOString() });
+    assert.deepEqual(result.intent, stalledInitial.intent); assert.deepEqual(result.payment, stalledInitial.payment);
+    assert.equal(result.balance, 0); assert.equal(result.paid, 123.45);
+    checkAlert(result, 'refund_stalled'); checkAlert(result, 'refund_remote_detected'); assert.equal(result.mails.length, 0);
+  }
+  assert.equal((await events()).length, before + 3);
+  console.log('PASS 009B R3 intenção travada: remoto = alvo R$ 10 e local zero mantém intenção; cada alerta sai uma vez, replay e GET horário não contabilizam');
+
+  const identical = await create({ record: true });
+  let previousIntent;
+  for (let episode = 1; episode <= 2; episode++) {
+    const created_at = new Date(Date.now() - (33 - episode) * 60000).toISOString();
+    await mutate(identical, { intent: { before: 0, target: 1000, confirmed: false, created_at } });
+    const current = (await state(identical)).intent;
+    if (previousIntent) { assert.equal(current.key, previousIntent.key); assert.notEqual(current.created_at, previousIntent.created_at); }
+    result = await run(identical); assert.equal(result.intent, null); assert.equal(result.payment.refunded, 0);
+    checkAlert(result, 'refund_stalled', episode); assert.equal(result.mails.length, 1);
+    result = await run(identical); checkAlert(result, 'refund_stalled', episode); assert.equal(result.mails.length, 0);
+    previousIntent = current;
+  }
+  console.log('PASS 009B R3 intenção idêntica: mesmos before/alvo/chave, created_at distinto após encerramento com remoto zero; novo refund_stalled e replay silencioso');
+
   for (const [invoice, operation] of [[partial, 'refund_incomplete'], [stalled, 'refund_stalled'], [refunded, 'refund_remote_detected']]) {
     const beforeCents = invoice === partial ? 2000 : invoice === refunded ? 1000 : 0;
     if (beforeCents) {
@@ -223,6 +283,17 @@ export async function reconcileTests({ api, compose, stubControl, brazil, brl, p
     assert.equal((await run(inconclusiveRefund)).intent, null);
   }
   console.log('PASS 009B R2 episódios reconcile_inconclusive: duas intenções no mesmo Payment com o mesmo motivo alertam separadamente; replay silencioso');
+
+  await mutate(inconclusiveRefund, { intent: { before: 0, target: 1000, confirmed: false } });
+  const openIntent = (await state(inconclusiveRefund)).intent;
+  for (const [index, status] of ['processing', 'pending'].entries()) {
+    await remote(inconclusiveRefund, { status });
+    result = await run(inconclusiveRefund); checkAlert(result, 'reconcile_inconclusive', 3 + index);
+    assert.equal(result.mails.filter(m => m.subject.endsWith('reconcile_inconclusive')).length, 1);
+    result = await run(inconclusiveRefund); checkAlert(result, 'reconcile_inconclusive', 3 + index);
+    assert.equal(result.mails.length, 0); assert.deepEqual(result.intent, openIntent); assert.equal(result.payment.refunded, 0);
+  }
+  console.log('PASS 009B R3 motivo com intenção aberta: processing e pending na mesma intenção geram alertas distintos; replay de cada motivo silencioso e sem dinheiro aplicado');
 
   const deleted = await create({ record: true });
   await mutate(deleted, { delete: true });

@@ -6,6 +6,9 @@ export async function webhookTests({ browser, api, apiToken, base, compose, stub
   const php = input => JSON.parse(execFileSync('docker', [...compose.slice(1), 'exec', '-T', 'app', 'php', 'tests/Pagarme/webhook.php'], {
     input: JSON.stringify(input), encoding: 'utf8',
   }));
+  const reconcile = (invoice, extra = {}) => JSON.parse(execFileSync('docker', [...compose.slice(1), 'exec', '-T', 'app', 'php', '-d', 'zend.assertions=1', '-d', 'assert.exception=1', 'tests/Pagarme/reconcile.php'], {
+    input: JSON.stringify({ invoice: invoice.id, ...extra }), encoding: 'utf8',
+  }));
   const client = (await api('clients', 'POST', {
     name: 'Story009A', id_number: '643.582.197-64', country_id: String(brazil.id),
     address1: '100, Rua Teste', city: 'São Paulo', state: 'SP', postal_code: '01001-000',
@@ -169,7 +172,9 @@ export async function webhookTests({ browser, api, apiToken, base, compose, stub
     assert.deepEqual(calls.map(call => call.method), ['GET', 'DELETE', 'GET']);
     assert.equal(state(invoice).payment.refunded, unconfirmed ? 0 : 10);
     if (unconfirmed) {
+      const intent = state(invoice).refund_intent;
       assert.equal((await refund(invoice, 10)).status, 200);
+      assert.equal(state(invoice).refund_intent.created_at, intent.created_at);
       calls = (await events()).slice(before).filter(call => call.method === 'DELETE');
       assert.equal(calls.length, 2); assert.equal(calls[0].idempotencyKey, calls[1].idempotencyKey);
     }
@@ -245,9 +250,7 @@ export async function webhookTests({ browser, api, apiToken, base, compose, stub
   assert.equal(local.refund_intent, null);
   before = (await events()).length;
   for (const minutes of [31, 91]) {
-    const reconciled = JSON.parse(execFileSync('docker', [...compose.slice(1), 'exec', '-T', 'app', 'php', '-d', 'zend.assertions=1', '-d', 'assert.exception=1', 'tests/Pagarme/reconcile.php'], {
-      input: JSON.stringify({ action: 'run', invoice: confirmedLater.id, clock: new Date(Date.now() + minutes * 60000).toISOString() }), encoding: 'utf8',
-    }));
+    const reconciled = reconcile(confirmedLater, { action: 'run', clock: new Date(Date.now() + minutes * 60000).toISOString() });
     assert.equal(reconciled.exit, 0); assert.equal(reconciled.intent, null);
     assert.match(reconciled.output, /Nenhuma pendência Pagar.me/);
     assert.equal(reconciled.logs.length, 0); assert.equal(reconciled.mails.length, 0);
@@ -262,6 +265,39 @@ export async function webhookTests({ browser, api, apiToken, base, compose, stub
   assert.equal((await webhook(confirmedLater, 'charge.refunded')).status, 200);
   assert.equal(state(confirmedLater).logs.filter(log => log.operation === 'external_refund_or_chargeback').length, 1);
   console.log('PASS 009A R1 alerta 5: intenção do painel confirmada só por webhook não é externa; delta além do alvo gera alerta');
+
+  const openExcess = await create();
+  await stubControl('/__refund?unconfirmed=1');
+  safeError(await refund(openExcess, 10));
+  reconcile(openExcess, { action: 'mutate', local_refund: 10 });
+  await remote(openExcess, { canceled_amount: 1500 });
+  const initialExcess = state(openExcess);
+  assert.equal(initialExcess.refund_intent.target, 1000); assert.equal(initialExcess.refund_intent.confirmed, false);
+  const mailBefore = reconcile(openExcess).mail_counts.external_refund_or_chargeback || 0;
+  php({ action: 'rollback', invoice: openExcess.id });
+  assert.equal((await webhook(openExcess, 'charge.refunded', {}, true)).status, 503);
+  local = state(openExcess); assert.deepEqual(local.refund_intent, initialExcess.refund_intent);
+  for (const field of ['balance', 'paid_to_date', 'client_balance', 'client_paid', 'payment', 'applications', 'cash_events']) {
+    assert.deepEqual(local[field], initialExcess[field], field);
+  }
+  assert(!local.logs.some(log => log.operation === 'external_refund_or_chargeback'));
+  assert.equal(reconcile(openExcess).mail_counts.external_refund_or_chargeback || 0, mailBefore);
+  assert.equal((await webhook(openExcess, 'charge.refunded')).status, 200);
+  local = state(openExcess);
+  assert.equal(local.refund_intent, null); assert.equal(local.payment.refunded, 15); assert.equal(local.balance, 15);
+  assert.equal(local.paid_to_date, 108.45);
+  assert.equal(local.client_balance, initialExcess.client_balance + 5); assert.equal(local.client_paid, initialExcess.client_paid - 5);
+  assert.equal(Number(local.applications[0].refunded), 15); assert.equal(local.payment.refund_meta.at(-1).amount, 5);
+  assert.equal(local.logs.filter(log => log.operation === 'external_refund_or_chargeback').length, 1);
+  const notified = local.logs.find(log => log.operation === 'external_refund_or_chargeback').emailed_users;
+  assert(notified.length > 0); assert.equal(new Set(notified).size, notified.length);
+  assert.equal((await webhook(openExcess, 'charge.refunded')).status, 200);
+  const replayExcess = state(openExcess); assert.equal(replayExcess.refund_intent, null);
+  for (const field of ['balance', 'paid_to_date', 'client_balance', 'client_paid', 'payment', 'applications', 'cash_events', 'logs']) {
+    assert.deepEqual(replayExcess[field], local[field], field);
+  }
+  assert.equal(reconcile(openExcess).mail_counts.external_refund_or_chargeback, mailBefore + notified.length);
+  console.log('PASS 009B R3 webhook excedente: intenção aberta, alvo/local R$ 10 e remoto R$ 15; HTTP 503 preserva intenção e contabilidade; reentrega aplica só R$ 5, encerra após contabilizar e alerta 5 uma vez');
 
   for (const competitor of ['panel', 'webhook']) {
     const invoice = (await api('invoices?mark_sent=true', 'POST', {

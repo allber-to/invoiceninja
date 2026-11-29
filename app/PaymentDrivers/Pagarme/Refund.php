@@ -14,7 +14,7 @@ class Refund
     public static function clearCompletedIntent(PaymentHash $hash, Payment $payment, int $remote): bool
     {
         $target = $hash->data->pagarme_refund->target ?? null;
-        if (! is_int($target) || $target <= 0 || $remote < $target || (int) round($payment->refunded * 100) < $target) {
+        if (! is_int($target) || $target <= 0 || $remote < $target || (int) round($payment->refunded * 100) < $remote) {
             return false;
         }
         $hash->withData('pagarme_refund', null);
@@ -74,7 +74,8 @@ class Refund
                     throw new ApiException();
                 }
                 $key = hash('sha256', "pagarme:refund:{$payment->company_gateway_id}:{$payment->transaction_reference}:{$before}:{$target}");
-                $intent = ['before' => $before, 'target' => $target, 'key' => $key, 'confirmed' => false, 'created_at' => now()->toIso8601String()];
+                $createdAt = ($intent['key'] ?? null) === $key ? ($intent['created_at'] ?? now()->toIso8601String()) : now()->toIso8601String();
+                $intent = ['before' => $before, 'target' => $target, 'key' => $key, 'confirmed' => false, 'created_at' => $createdAt];
                 $hash->withData('pagarme_refund', $intent);
                 if ($remote === $before) {
                     try {

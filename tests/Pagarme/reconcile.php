@@ -122,6 +122,11 @@ if ($action === 'run') {
             if ($payment->is_deleted) { throw new ArgumentCountError('009B injected rollback'); }
         });
     }
+    if ($input['fail_refund'] ?? false) {
+        Payment::saved(function ($payment) {
+            if ($payment->wasChanged('refunded')) { throw new RuntimeException('009B injected refund rollback'); }
+        });
+    }
     if ($input['pause'] ?? false) {
         Event::listen('eloquent.created: ' . Payment::class, function () use ($invoice) {
             Cache::put('009b:paused:' . $invoice->id, getmypid(), 120);
@@ -226,7 +231,10 @@ echo json_encode(['exit' => $exit ?? null, 'output' => $output ?? '', 'company' 
     'started_at' => $hash?->data->pagarme_attempt->started_at ?? null, 'auto_bill' => $invoice->auto_bill_enabled, 'tries' => $invoice->auto_bill_tries,
     'state' => $hash?->data->pagarme_attempt->state ?? null, 'hash' => $hash?->hash, 'charge' => $charge ?? $payment?->transaction_reference,
     'released' => $hash?->data->pagarme_remote_released ?? false, 'intent' => $hash?->data->pagarme_refund ?? null,
-    'payment' => $payment ? ['status' => $payment->status_id, 'deleted' => $payment->is_deleted, 'refunded' => (float) $payment->refunded] : null,
+    'payment' => $payment ? ['status' => $payment->status_id, 'deleted' => $payment->is_deleted, 'refunded' => (float) $payment->refunded, 'refund_meta' => $payment->refund_meta] : null,
+    'client_balance' => (float) $invoice->client->balance, 'client_paid' => (float) $invoice->client->paid_to_date,
+    'applications' => $payment?->paymentables()->get(['amount', 'refunded'])->toArray(),
+    'cash_events' => App\Models\TransactionEvent::where('payment_id', $payment?->id)->count(),
     'count' => $hash ? Payment::withTrashed()->where('idempotency_key', $hash->hash)->count() : 0,
     'diagnostic' => $diagnostic, 'mail_counts' => $companyAlerts->pluck('operation')->unique()->mapWithKeys(fn ($op) => [$op => substr_count($mailLog, 'Subject: Pagar.me: ' . $op)]),
     'logs' => $logs, 'company_alerts' => $companyAlerts, 'mail_log' => $mailEvidence, 'auth_logs' => $authLogs, 'mails' => $mails, 'mailer' => config('mail.default'), 'blocked' => $blocked ?? null,

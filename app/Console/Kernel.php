@@ -54,6 +54,7 @@ class Kernel extends ConsoleKernel
      */
     protected function schedule(Schedule $schedule)
     {
+        $schedule->command('pagarme:reconcile')->hourly()->withoutOverlapping(50)->name('pagarme-reconcile')->onOneServer();
         /* Check for the latest version of Invoice Ninja */
         $schedule->job(new VersionCheck())->daily();
 

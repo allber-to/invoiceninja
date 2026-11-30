@@ -21,7 +21,10 @@ use App\Models\Payment;
 use App\Models\PaymentHash;
 use App\Models\Subscription;
 use App\Models\CompanyGateway;
+use App\PaymentDrivers\Pagarme\InvoiceLock;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 use App\Utils\Traits\MakesHash;
 use App\Jobs\Entity\CreateRawPdf;
 use App\Services\Invoice\LocationData;
@@ -268,7 +271,15 @@ class InvoiceService
 
     public function autoBill()
     {
-        (new AutoBillInvoice($this->invoice, $this->invoice->company->db))->run();
+        try {
+            // Lock before calculation for every caller; the driver reuses this owner without releasing it.
+            InvoiceLock::run($this->invoice->company_id, $this->invoice->id, function () {
+                $this->invoice->refresh();
+                (new AutoBillInvoice($this->invoice, $this->invoice->company->db))->run();
+            }, waitSeconds: 0);
+        } catch (LockTimeoutException $e) {
+            Log::info("Auto bill skipped: invoice lock busy for company {$this->invoice->company_id}, invoice {$this->invoice->id}; no attempt consumed.");
+        }
 
         return $this;
     }
